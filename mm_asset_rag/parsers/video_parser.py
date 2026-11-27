@@ -290,6 +290,15 @@ def _frame_chunks(asset: IngestAsset, probe: dict) -> list[ParsedChunk]:
     return chunks
 
 
+def _safe_frame_chunks(asset: IngestAsset, probe: dict) -> list[ParsedChunk]:
+    """Best-effort VLM tier: never discard chunks from earlier tiers."""
+    try:
+        return _frame_chunks(asset, probe)
+    except Exception as exc:
+        log.warning("video: frame caption tier failed for %s: %s", asset.relative_path, exc)
+        return []
+
+
 def parse_video(
     asset: IngestAsset,
     *,
@@ -322,17 +331,19 @@ def parse_video(
     else:
         # No usable embedded subtitles → transcribe the audio track, when
         # there is one. ``has_stream`` gates the ASR call so silent footage
-        # never shells out to ffmpeg only to fail; a decode failure is
-        # recorded instead of raised, giving the VLM tier below a chance
-        # to cover the asset from frames.
-        asr_error: MediaProbeError | None = None
+        # never shells out to ffmpeg only to fail. Any tier failure (ffmpeg
+        # decode, missing [asr] extra, unreachable HTTP endpoint) is recorded
+        # instead of raised, giving the VLM tier below a chance to cover the
+        # asset from frames.
+        asr_error: Exception | None = None
         if has_stream(probe, "audio"):
             try:
                 chunks.extend(_asr_chunks(asset, chunk_seconds=window_s))
-            except MediaProbeError as exc:
+            except Exception as exc:
                 asr_error = exc
+                log.warning("video: ASR tier failed for %s: %s", asset.relative_path, exc)
         if not chunks and enable_vlm:
-            chunks.extend(_frame_chunks(asset, probe))
+            chunks.extend(_safe_frame_chunks(asset, probe))
             vlm_ran = True
         if not chunks:
             raise MediaProbeError(
@@ -340,15 +351,16 @@ def parse_video(
             )
     if enable_vlm and not vlm_ran:
         # Speech/subtitles succeeded; frames still add coverage for
-        # on-screen content that speech never mentions.
-        chunks.extend(_frame_chunks(asset, probe))
+        # on-screen content that speech never mentions. A frame-tier failure
+        # is best-effort and must not discard the working text chunks.
+        chunks.extend(_safe_frame_chunks(asset, probe))
     return chunks
 
 
 def _explain_no_chunks(
     asset: IngestAsset,
     probe: dict,
-    asr_error: MediaProbeError | None,
+    asr_error: Exception | None,
     *,
     enable_vlm: bool,
 ) -> str:

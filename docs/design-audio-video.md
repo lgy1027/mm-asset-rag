@@ -5,6 +5,20 @@
 > `source_type="audio"|"video"` 与 `modality="audio"|"video_frame"`,
 > 本方案是填实现,不是改架构。
 
+## 当前实现状态(2026-11)
+
+本文件是设计记录,以下为**实际落地情况**,避免把规划当成现状:
+
+| 设计项 | 状态 | 说明 |
+| --- | --- | --- |
+| 三级级联(字幕 → ASR → 可选 VLM 帧) | 已实现 | `parsers/video_parser.py` 按优先级级联,产出带时间戳的文本 chunk |
+| ASR 依赖缺失时回退到帧 VLM | 已实现 | 字幕/ASR 失败不再让整个资产失败;`ENABLE_VLM` 开启时由帧 caption 补盲 |
+| `INGESTION_PROFILE=precision` 自动开 VLM | **未实现** | profile 只影响 PDF/分块;实际开关是 `ENABLE_VLM` 或 CLI `--vlm` |
+| 每场景 1–5 帧 | **未实现** | 当前每个场景只取中点 1 帧;无真实切镜时回退固定间隔抽帧 |
+| 回答引用 `[MM:SS]` | **未实现** | 仅 Web UI 命中卡片显示 `[mm:ss–mm:ss]`,答案正文无时间戳引用 |
+| 音频/视频评测集与 qrels | **未实现** | `examples/eval_cases_audio_*` 只评文件级检索,不评时间戳;无 video cases |
+| 原生音频向量 / 以图搜视频 | 非目标 | 仍在 Phase 2/3 规划中,当前帧不进 CLIP 图片索引 |
+
 ## 一、核心决策(已定)
 
 | 决策 | 选择 | 理由 |
@@ -72,8 +86,9 @@
 - **解耦铁律**:新能力只走 registry 注册(`register_parser` / `register_embedder`),
   应用代码不 import 具体实现;不配 `[asr]` / ffmpeg 时对应 `source_type`
   的 ingest 降级报错,其余类型零影响
-- **性能**:ASR/VLM 是计算密集,长视频 ingest 耗时显著上升——`INGESTION_PROFILE`
-  分级语义天然适配(precision 才开 VLM caption,fast 仅字幕/ASR)
+- **性能**:ASR/VLM 是计算密集,长视频 ingest 耗时显著上升。`INGESTION_PROFILE`
+  当前**不控制** VLM(precision 才开 caption 仍是设计目标);实际开关为
+  `ENABLE_VLM` / CLI `--vlm`,fast 与 balanced 在该维度行为相同。
 - **Langfuse**:新 parser 在 `ingest.task` 下自动产生子 span,无需插桩
 - **明确的非目标**(不在本期):原生音频向量(CLAP)、以图搜视频、实时音频流;
   如需再加 Phase 2/3 设计文档

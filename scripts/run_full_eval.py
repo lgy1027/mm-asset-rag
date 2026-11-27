@@ -1,6 +1,6 @@
 """Full evaluation runner: text→text + text→image + image→image + answer-quality.
 
-调用现成的 evaluation_v2 / answer_evaluation 模块,聚合 4 份 JSON 报告,
+调用现成的 eval.evaluation_v2 / answer.answer_evaluation 模块,聚合 4 份 JSON 报告,
 输出 Markdown 表格。所有 runner 沿用 DI 接口 (*, search_fn / answer_fn /
 judge_fn),这里传 None 走真实 hybrid/单路由,跟 mmrag CLI 行为一致。
 
@@ -20,19 +20,19 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from mm_asset_rag.answer_evaluation import (
+from mm_asset_rag.answer.answer_evaluation import (
     _aggregate_answer_metrics,
     run_answer_eval,
     write_answer_eval_report,
 )
-from mm_asset_rag.evaluation_v2 import (
+from mm_asset_rag.eval.evaluation_v2 import (
     V2Result,
     run_image_to_image_eval_v2,
     run_text_to_image_eval_v2,
     run_text_to_text_eval_v2,
     write_eval_report_v2,
 )
-from mm_asset_rag.search_service import SearchCommand, get_search_service
+from mm_asset_rag.query.search_service import SearchCommand, get_search_service
 
 # ── latency instrumentation ──────────────────────────────────────────────
 

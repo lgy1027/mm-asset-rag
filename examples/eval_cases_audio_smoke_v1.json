@@ -1,0 +1,229 @@
+{
+  "version": "v1",
+  "groups": {
+    "narration": [
+      {
+        "query_id": "audio-smoke-narration-01",
+        "query": "找那个关于在时光缝隙里播种只为花开遇见的深情诗歌音频"
+      },
+      {
+        "query_id": "audio-smoke-narration-02",
+        "query": "找一下提到了能听到花开声音的兔子妈妈回答的音频"
+      },
+      {
+        "query_id": "audio-smoke-narration-03",
+        "query": "找那个教用旧牙刷刷洗三分钟去油渍的教程音频"
+      },
+      {
+        "query_id": "audio-smoke-narration-04",
+        "query": "有没有安慰深夜下班看着霓虹灯觉得累的人的音频"
+      },
+      {
+        "query_id": "audio-smoke-narration-05",
+        "query": "找那个提到了下车搬砖和老百姓热乎日子的接地气独白音频"
+      }
+    ],
+    "health": [
+      {
+        "query_id": "audio-smoke-health-01",
+        "query": "记得有个章节讲晚餐吃什么，说比例是6:3:1，推荐杂粮饭和黑芝麻的音频"
+      },
+      {
+        "query_id": "audio-smoke-health-02",
+        "query": "记得有个章节讲体寒跟癌症的关系，提到乳房大的人更容易得乳腺癌的音频"
+      },
+      {
+        "query_id": "audio-smoke-health-03",
+        "query": "想找那个讲不孕症跟体寒有关，说正常体温只有35.3度很难怀孕的语音"
+      },
+      {
+        "query_id": "audio-smoke-health-04",
+        "query": "记得有个章节讲莫斯科的尼古拉耶夫教授，用断食疗法治精神病和其他病的录音"
+      },
+      {
+        "query_id": "audio-smoke-health-05",
+        "query": "想找那个讲午餐吃什么的，说不要吃太多，八分饱就好，还推荐谷物片的音频"
+      }
+    ],
+    "relationship": [
+      {
+        "query_id": "audio-smoke-relationship-01",
+        "query": "帮我找关于情绪失控伴侣应对和成年后面对家暴父母的音频"
+      },
+      {
+        "query_id": "audio-smoke-relationship-02",
+        "query": "查找提到势均力敌、事业替代爱情的问答音频"
+      },
+      {
+        "query_id": "audio-smoke-relationship-03",
+        "query": "帮我找那个解答三观问题的，里面讲了年龄大不是问题，关键是是否变得宽容，还有三观一致更像是用底线逻辑排除Mr.Wrong这个观点的音频"
+      },
+      {
+        "query_id": "audio-smoke-relationship-04",
+        "query": "找情绪通过共情而非道歉解决、冷暴力是沟通模式需匹配的音频"
+      },
+      {
+        "query_id": "audio-smoke-relationship-05",
+        "query": "找墙边界协商时间分配、丈夫没自控力是把他当孩子而非男人的音频"
+      }
+    ],
+    "music": [
+      {
+        "query_id": "audio-smoke-music-01",
+        "query": "帮我找那首歌词里有取代两个字唱爱情被替代的心痛音频"
+      },
+      {
+        "query_id": "audio-smoke-music-02",
+        "query": "帮我找饭思思唱的那首很魔性很甜的关于奶茶品牌的网络神曲音频"
+      },
+      {
+        "query_id": "audio-smoke-music-03",
+        "query": "帮我找那首夜晚氛围很治愈的歌词里有星光降落的男声歌曲音频"
+      },
+      {
+        "query_id": "audio-smoke-music-04",
+        "query": "帮我找那首歌词里有财神来到我家门喜气洋洋过新年的贺岁音频"
+      },
+      {
+        "query_id": "audio-smoke-music-05",
+        "query": "帮我找宝藏女孩翻唱的那首关于大鱼和海洋的很空灵的中文歌音频"
+      }
+    ],
+    "family_english": [
+      {
+        "query_id": "audio-smoke-family_english-01",
+        "query": "查找提到尿尿便便、坐马桶的表达音频"
+      },
+      {
+        "query_id": "audio-smoke-family_english-02",
+        "query": "查找提到剥一半吃、吃完扔香蕉皮的音频"
+      },
+      {
+        "query_id": "audio-smoke-family_english-03",
+        "query": "查找提到扣子穿过扣眼、其他扣子同样扣好的音频"
+      },
+      {
+        "query_id": "audio-smoke-family_english-04",
+        "query": "查找提到起床洗脸刷牙、让妈妈拿毛巾的简短音频"
+      },
+      {
+        "query_id": "audio-smoke-family_english-05",
+        "query": "查找提到舌头说话、腿走路胳膊挥手的身体部位音频"
+      }
+    ],
+    "three_kingdoms": [
+      {
+        "query_id": "audio-smoke-three_kingdoms-01",
+        "query": "查找提到桑树如车盖、我为天子当乘此车盖的刘备小传音频"
+      },
+      {
+        "query_id": "audio-smoke-three_kingdoms-02",
+        "query": "查找提到孙坚任盐渎下邳丞、率淮泗精兵接应朱儁的小传音频"
+      },
+      {
+        "query_id": "audio-smoke-three_kingdoms-03",
+        "query": "查找提到撤东南攻西北、贼弃城而走的围城战术音频"
+      },
+      {
+        "query_id": "audio-smoke-three_kingdoms-04",
+        "query": "查找提到尚父称号、冤杀司空张温的董卓暴虐音频"
+      },
+      {
+        "query_id": "audio-smoke-three_kingdoms-05",
+        "query": "查找提到西头一个汉，东头一个汉童谣和发掘皇陵的焚金阙音频"
+      }
+    ]
+  },
+  "qrels": {
+    "audio-smoke-narration-01": {
+      "春风湖面诗歌": 1
+    },
+    "audio-smoke-narration-02": {
+      "长耳朵小兔子": 1
+    },
+    "audio-smoke-narration-03": {
+      "牙膏去油渍妙招": 1
+    },
+    "audio-smoke-narration-04": {
+      "深夜治愈独白": 1
+    },
+    "audio-smoke-narration-05": {
+      "早高峰地铁吐槽": 1
+    },
+    "audio-smoke-health-01": {
+      "空腹力_51_第四章_（4）晚餐吃什么": 1
+    },
+    "audio-smoke-health-02": {
+      "空腹力_63_第五章_（10）体寒与癌症的可怕关系": 1
+    },
+    "audio-smoke-health-03": {
+      "空腹力_64_第五章_（11）不孕症也是体寒造成的": 1
+    },
+    "audio-smoke-health-04": {
+      "空腹力_39_第三章_（6）莫斯科断食疗法医院令人震惊的治疗效果": 1
+    },
+    "audio-smoke-health-05": {
+      "空腹力_50_第四章_（3）午餐吃什么": 1
+    },
+    "audio-smoke-relationship-01": {
+      "54.第27课问答：怎么识别危险男性？": 1
+    },
+    "audio-smoke-relationship-02": {
+      "04.第2课问答：为什么我一直是单身": 1
+    },
+    "audio-smoke-relationship-03": {
+      "28.第14课问答：三观不合是分手的借口？": 1
+    },
+    "audio-smoke-relationship-04": {
+      "46.第23课问答：男朋友老跟我讲道理怎么办？": 1
+    },
+    "audio-smoke-relationship-05": {
+      "50.第25课问答：异性间存在纯洁的友谊么？": 1
+    },
+    "audio-smoke-music-01": {
+      "洋乐多-取代": 1
+    },
+    "audio-smoke-music-02": {
+      "饭思思-蜜雪冰城": 1
+    },
+    "audio-smoke-music-03": {
+      "王宗介-星光降落": 1
+    },
+    "audio-smoke-music-04": {
+      "卓依婷-财神来到我家门": 1
+    },
+    "audio-smoke-music-05": {
+      "大鱼-宝藏女孩": 1
+    },
+    "audio-smoke-family_english-01": {
+      "【17-上厕所1全文】": 1
+    },
+    "audio-smoke-family_english-02": {
+      "【37-吃香蕉全文】": 1
+    },
+    "audio-smoke-family_english-03": {
+      "【50-扣扣子全文】": 1
+    },
+    "audio-smoke-family_english-04": {
+      "【14-洗脸全文】": 1
+    },
+    "audio-smoke-family_english-05": {
+      "【22-关于身体部位全文】": 1
+    },
+    "audio-smoke-three_kingdoms-01": {
+      "06.1-2-刘备小传-原文音频": 1
+    },
+    "audio-smoke-three_kingdoms-02": {
+      "21.4-1-孙坚小传-原文音频": 1
+    },
+    "audio-smoke-three_kingdoms-03": {
+      "19.3-2-围三阙一-原文音频": 1
+    },
+    "audio-smoke-three_kingdoms-04": {
+      "65_13-2-董卓暴虐-原文音频": 1
+    },
+    "audio-smoke-three_kingdoms-05": {
+      "53.10-2-焚金阙董卓行凶-原文音频": 1
+    }
+  }
+}
