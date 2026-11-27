@@ -10,6 +10,7 @@ because ``Settings`` depends on it, so it cannot depend on ``Settings``).
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -730,3 +731,36 @@ def get_settings() -> Settings:
     fresh ``get_settings()``).
     """
     return Settings()
+
+
+def log_configuration_warnings(settings: Settings | None = None) -> None:
+    """Log startup warnings for easy-to-miss, locally tunable settings.
+
+    Called once from the API lifespan and CLI entry point. Keeping these
+    checks outside the ``Settings`` validator avoids warning on every
+    test-time construction while still telling local users when their
+    .env enables a provider but not the feature that consumes it.
+    """
+    s = settings or get_settings()
+    log = logging.getLogger("mm_asset_rag.config")
+
+    has_vlm_creds = bool(s.vlm_model or s.vlm_base_url or s.vlm_api_key)
+    if has_vlm_creds and not s.enable_vlm:
+        profile_hint = (
+            " (INGESTION_PROFILE=precision does NOT enable VLM)"
+            if s.ingestion_profile == "precision"
+            else ""
+        )
+        log.warning(
+            "VLM credentials are configured but ENABLE_VLM=false%s; "
+            "image/video frame captions will be skipped. "
+            "Set ENABLE_VLM=true or pass --vlm to the CLI.",
+            profile_hint,
+        )
+
+    if s.asr_backend == "http" and not s.asr_http_url:
+        log.warning(
+            "ASR_BACKEND=http but ASR_HTTP_URL is empty; "
+            "audio/video ASR will fall back to frame captions when VLM is enabled, "
+            "otherwise those assets will fail with a readable reason."
+        )

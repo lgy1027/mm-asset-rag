@@ -51,9 +51,9 @@ Qdrant is the built-in search/index adapter.
   `QdrantBackend` is the Qdrant adapter (local file or remote server),
   registered behind the `SearchBackend` and `IndexBackend` ports. Those ports
   are the swap-in point for Milvus / Pinecone.
-- **`retrieval.hybrid_search`** orchestrates backend route searches, rank-based
+- **`query/retrieval.py`** orchestrates backend route searches, rank-based
   fusion, configured weights, and optional reranking. Its `merge_hits` helper is
-  pure, but `hybrid_search` itself invokes backend and reranker paths.
+  pure, but the route orchestration itself invokes backend and reranker paths.
 - **`answer.answer_question`** obtains evidence through `SearchService` when hits
   are not supplied. **`llm_answer` / `stream_answer_chunks`** generate from those
   hits; when no LLM is configured, an evidence-summary fallback is returned.
@@ -65,7 +65,7 @@ The runtime registry selects the adapters that satisfy the declared
 
 | Protocol          | Keyed by            | Where the registry is queried                            |
 | ----------------- | ------------------- | ------------------------------------------------------- |
-| `Parser`          | `(source_type, name)` | `parsers/__init__.py` registers `auto` / `pymupdf` / `paddleocr_vl` / `docling` / `ppocr` (PDF), `docling` / `markitdown` (documents, including CSV/TSV/XLSX table routing), and `image` |
+| `Parser`          | `(source_type, name)` | `parsers/__init__.py` registers `auto` / `pymupdf` / `paddleocr_vl` / `docling` / `ppocr` (PDF), `docling` / `markitdown` (documents, including CSV/TSV/XLSX table routing), `image`, `audio/funasr`, and `video/ffmpeg` |
 | `Embedder`        | `(modality, name)`  | `embedders/__init__.py` registers the default text embedder |
 | `SearchBackend` / `IndexBackend` | `name` | `backends/__init__.py` registers the Qdrant adapter |
 | `VectorBackend`   | `name`              | Legacy aggregate port retained for compatible adapters   |
@@ -133,4 +133,4 @@ dropped that integration because:
 
 `QdrantBackend` talks to `qdrant-client` directly; application services use
 its ports, while retrieval policy coordinates Qdrant's route results in
-`retrieval.hybrid_search`.
+`mm_asset_rag/query/retrieval.py`.

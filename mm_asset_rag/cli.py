@@ -16,6 +16,7 @@ from pathlib import Path
 from .answer.answer import answer_json
 from .core.config import load_env
 from .core.paths import get_documents_jsonl, get_eval_cases_dir
+from .core.settings import log_configuration_warnings
 from .eval.evaluation import run_eval, write_eval_report
 from .ingest.upload_pipeline import UserEdits, get_pipeline
 from .query.search_service import SearchInputError, dispatch_search, get_search_service
@@ -475,6 +476,117 @@ def command_documents(args: argparse.Namespace) -> None:
     )
 
 
+def command_doctor(args: argparse.Namespace) -> None:
+    """Compare the persisted chunk store with the live Qdrant collection."""
+    from .backends.qdrant import QdrantBackend
+    from .backends.qdrant import collections as qdrant_collections
+    from .backends.qdrant.indexing import stable_point_id
+    from .core.paths import get_data_dir
+    from .core.registry import get_active_backend
+
+    doc_path = get_documents_jsonl()
+    print(f"[doctor] home: {get_data_dir()}")
+    print(f"[doctor] documents: {doc_path}")
+
+    backend = get_active_backend()
+    if not isinstance(backend, QdrantBackend):
+        print(
+            f"[doctor] backend {backend.name!r} has no consistency checker; "
+            "only the bundled qdrant backend is supported."
+        )
+        return
+
+    expected_text: dict[str, str] = {}
+    expected_image: dict[str, str] = {}
+    bad_rows = 0
+    doc_missing = not doc_path.exists()
+    if not doc_missing:
+        for line in doc_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                bad_rows += 1
+                continue
+            chunk_id = str(record.get("chunk_id") or "")
+            if not chunk_id:
+                bad_rows += 1
+                continue
+            asset = record.get("asset")
+            source_type = asset.get("source_type") if isinstance(asset, dict) else None
+            if source_type == "image":
+                point_key = f"image:{chunk_id}"
+                target = expected_image
+            else:
+                point_key = f"text:{chunk_id}"
+                target = expected_text
+            target[stable_point_id(point_key)] = chunk_id
+    else:
+        print("[doctor] documents.jsonl is missing; run `mmrag parse` first")
+
+    client = backend._client()
+
+    def _scroll_ids(collection_names: list[str]) -> set[str]:
+        ids: set[str] = set()
+        for name in collection_names:
+            offset = None
+            while True:
+                points, offset = client.scroll(
+                    collection_name=name,
+                    limit=500,
+                    offset=offset,
+                    with_payload=False,
+                    with_vectors=False,
+                )
+                ids.update(str(point.id) for point in points)
+                if offset is None:
+                    break
+        return ids
+
+    try:
+        text_collections = qdrant_collections._strict_existing_collections_for(
+            client, qdrant_collections.TEXT_COLLECTION_BASE
+        )
+        image_collections = qdrant_collections._strict_existing_collections_for(
+            client, qdrant_collections.IMAGE_COLLECTION_BASE
+        )
+        actual_text = _scroll_ids(text_collections)
+        actual_image = _scroll_ids(image_collections)
+    except Exception as exc:
+        print(f"[doctor] Qdrant unavailable or locked: {exc}")
+        print("[doctor] Stop the API / other indexers, or switch to a Qdrant server, then retry.")
+        raise SystemExit(1) from exc
+
+    def _report(label: str, expected: dict[str, str], actual: set[str], names: list[str]) -> bool:
+        missing_ids = sorted(set(expected) - actual)
+        orphan_ids = sorted(actual - set(expected))
+        print(
+            f"[doctor] {label}: {len(expected)} expected / {len(actual)} indexed "
+            f"(collections: {', '.join(names) or '(none)'})"
+        )
+        if missing_ids:
+            sample = ", ".join(expected[point_id] for point_id in missing_ids[:10])
+            print(f"[doctor]   missing {len(missing_ids)}: {sample}")
+        else:
+            print("[doctor]   missing: 0")
+        if orphan_ids:
+            print(f"[doctor]   orphan {len(orphan_ids)}: {', '.join(orphan_ids[:10])}")
+        else:
+            print("[doctor]   orphan: 0")
+        return bool(missing_ids or orphan_ids)
+
+    issues = _report("text", expected_text, actual_text, text_collections)
+    issues = _report("image", expected_image, actual_image, image_collections) or issues
+    if bad_rows:
+        print(f"[doctor] documents.jsonl: {bad_rows} malformed row(s) skipped")
+
+    if issues or bad_rows or doc_missing:
+        print("[doctor] inconsistent state; run `mmrag parse` / `mmrag reindex` to repair it.")
+        raise SystemExit(1)
+    print("[doctor] OK: documents.jsonl and Qdrant are consistent.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mmrag",
@@ -725,6 +837,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     documents_cmd.set_defaults(func=command_documents)
 
+    doctor_cmd = subparsers.add_parser(
+        "doctor",
+        help="Check documents.jsonl against the live Qdrant index",
+        description="Report missing / orphan chunk ids between documents.jsonl and Qdrant.",
+    )
+    doctor_cmd.set_defaults(func=command_doctor)
+
     return parser
 
 
@@ -737,6 +856,7 @@ def main() -> None:
     # single call here populates ``os.environ`` for the residual
     # ``os.environ.get(...)`` sites that still need it.
     load_env()
+    log_configuration_warnings()
     parser = build_parser()
     args = parser.parse_args()
     args.func(args)

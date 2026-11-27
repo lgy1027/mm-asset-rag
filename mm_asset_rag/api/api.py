@@ -42,7 +42,7 @@ from ..core.paths import (
     safe_parsed_image_path,
 )
 from ..core.registry import get_active_backend
-from ..core.settings import get_settings
+from ..core.settings import get_settings, log_configuration_warnings
 from ..eval.evaluation_service import EvaluationCommand, get_evaluation_service
 from ..ingest import asset_index
 from ..ingest.upload_pipeline import UploadCommitError, UploadManifestError, UserEdits, get_pipeline
@@ -70,6 +70,7 @@ from .api_streaming import _STREAM_ERR_MAX_CHARS as _STREAM_ERR_MAX_CHARS
 async def lifespan(app: FastAPI):
     # Startup: restore task history from disk. Tasks still marked 'running'
     # when the previous process exited get reclassified as 'interrupted'.
+    log_configuration_warnings()
     get_service().load_history()
     with suppress(Exception):
         get_pipeline().cleanup_expired_caches()

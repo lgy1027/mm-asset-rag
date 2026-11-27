@@ -141,11 +141,12 @@ docx/pptx/xlsx/html/md/txt/csv/tsv):
 
 ```bash
 mmrag parse ./paper.pdf ./photo.jpg ./deck.pptx --collection default --principal local-user
+mmrag doctor          # compare documents.jsonl with the live Qdrant index
 mmrag reindex
 mmrag search "find the beach photo" --collection default --principal local-user
 ```
 
-> **Qdrant local-file lock is single-process.** While `mmrag-api` is running, run `mmrag reindex` from another terminal and it will fail with a "storage already accessed" lock error. Either stop the API first, or point `QDRANT_URL` at a Qdrant server for concurrent access.
+> **Qdrant local-file lock is single-process.** While `mmrag-api` is running, run `mmrag doctor` or `mmrag reindex` from another terminal and it will fail with a "storage already accessed" lock error. Either stop the API first, or point `QDRANT_URL` at a Qdrant server for concurrent access.
 
 **Task control:** a long parse/index task can be cancelled cooperatively — `POST /tasks/{id}/cancel` sets a stop flag the worker checks between assets (it finishes the current asset, then stops and marks the task `cancelled`). `mmrag retry` re-runs the remaining assets.
 

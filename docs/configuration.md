@@ -550,6 +550,14 @@ unchanged. Design and roadmap: [`docs/design-audio-video.md`](design-audio-video
 | `ASR_HTTP_TOKEN` | unset | Bearer token for the ASR endpoint (optional) |
 | `ASR_HTTP_MODEL` | `whisper-1` | Model name posted to the endpoint |
 | `ASR_HTTP_TIMEOUT` | `300.0` | Per-request timeout (seconds) |
+| `ENABLE_VLM` | `false` | Global opt-in for image/video frame captions; CLI `--vlm` overrides per task |
+| `VIDEO_SCENE_THRESHOLD` | `27.0` | PySceneDetect threshold; requires the `[scenes]` extra, otherwise fixed-interval sampling is used |
+
+`INGESTION_PROFILE` does **not** control ASR or VLM: `precision` only
+changes PDF/chunking settings. Frame captions are enabled solely by
+`ENABLE_VLM` or `mmrag parse --vlm`. At startup the API and CLI log a
+warning when `VLM_*` credentials are configured but `ENABLE_VLM=false`,
+or when `ASR_BACKEND=http` has no `ASR_HTTP_URL`.
 
 The ASR backend is provider-pluggable behind one `AsrBackend` contract
 (`parsers/asr_backend.py`), the same local-vs-http split as
@@ -558,14 +566,17 @@ The ASR backend is provider-pluggable behind one `AsrBackend` contract
 OpenAI whisper, faster-whisper-server, Groq, …); servers without segment
 support degrade to a single text chunk.
 
-Prerequisites, both degrade gracefully (the asset fails with a readable
-reason, the rest of the batch is unaffected):
+Prerequisites degrade per tier; the rest of the ingest batch is unaffected:
 
 1. **ffmpeg on PATH** (`brew install ffmpeg`) — normalisation, subtitle
-   extraction, and frame sampling all shell out to it.
+   extraction, and frame sampling all shell out to it. Without it the
+   asset fails with a readable reason.
 2. **`[asr]` extra**: `uv sync --all-extras` (or `--extra asr`) — pulls
    the FunASR stack (torch + modelscope); models download from
-   ModelScope on first use. Subtitle-only videos don't need it.
+   ModelScope on first use. Subtitle-only videos don't need it. If the
+   extra or an HTTP ASR endpoint is missing, video parsing now falls
+   back to VLM frame captions when `ENABLE_VLM` is on; with VLM off the
+   asset fails with a readable reason instead.
 
 Transcripts are cached under `$MM_ASSET_RAG_HOME/asr/` keyed by source
 mtime/size, so reindex and force re-parse reuse them without re-running

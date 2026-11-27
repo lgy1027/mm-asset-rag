@@ -313,8 +313,55 @@ def test_asr_failure_without_vlm_keeps_asr_reason(tmp_path, monkeypatch):
         "transcript_for",
         lambda _a: (_ for _ in ()).throw(MediaProbeError("ffmpeg could not decode clip: boom")),
     )
-    with pytest.raises(MediaProbeError, match="ASR failed: .*boom"):
+    with pytest.raises(MediaProbeError, match=r"ASR failed: .*boom"):
         video_parser.parse_video(asset, enable_vlm=False)
+
+
+def test_asr_dependency_error_falls_back_to_vlm(tmp_path, monkeypatch):
+    asset = _asset(tmp_path)
+    probe = {
+        "streams": [
+            {"codec_type": "video", "codec_name": "h264"},
+            {"codec_type": "audio", "codec_name": "aac"},
+        ],
+        "format": {"duration": "10.0"},
+    }
+    monkeypatch.setattr(video_parser, "probe_media", lambda _p: probe)
+    monkeypatch.setattr(video_parser, "_subtitle_cues", lambda _a, _p: [])
+    monkeypatch.setattr(
+        video_parser,
+        "transcript_for",
+        lambda _a: (_ for _ in ()).throw(RuntimeError("Local ASR requires the [asr] extra")),
+    )
+    monkeypatch.setattr(video_parser, "_frame_chunks", lambda _a, _p: [_frame_chunk()])
+    chunks = video_parser.parse_video(asset, enable_vlm=True, chunk_seconds=30)
+    assert [c.metadata["kind"] for c in chunks] == ["frame"]
+
+
+def test_frame_tier_failure_keeps_asr_chunks(tmp_path, monkeypatch):
+    asset = _asset(tmp_path)
+    probe = {
+        "streams": [
+            {"codec_type": "video", "codec_name": "h264"},
+            {"codec_type": "audio", "codec_name": "aac"},
+        ],
+        "format": {"duration": "10.0"},
+    }
+    monkeypatch.setattr(video_parser, "probe_media", lambda _p: probe)
+    monkeypatch.setattr(video_parser, "_subtitle_cues", lambda _a, _p: [])
+    monkeypatch.setattr(
+        video_parser,
+        "transcript_for",
+        lambda _a: [{"start": 0.0, "end": 1.0, "text": "今天的语音内容"}],
+    )
+
+    def _boom(_asset, _probe):
+        raise RuntimeError("VLM unavailable")
+
+    monkeypatch.setattr(video_parser, "_frame_chunks", _boom)
+    chunks = video_parser.parse_video(asset, enable_vlm=True, chunk_seconds=30)
+    assert [c.metadata["kind"] for c in chunks] == ["asr"]
+    assert "今天的语音内容" in chunks[0].text
 
 
 # ── ffmpeg error message hygiene ────────────────────────────────────────────
@@ -457,10 +504,7 @@ def test_cap_scenes_noop_below_cap():
 
 
 def test_frame_chunks_use_scene_windows_when_cuts_detected(tmp_path, monkeypatch):
-    from mm_asset_rag.parsers import media_probe
-
     asset = _asset(tmp_path)
-    frames_dir = tmp_path / "frames"
     f1 = _fake_frame(tmp_path, "scene_a.jpg", (200, 30, 30))
     f2 = _fake_frame(tmp_path, "scene_b.jpg", (30, 30, 200))
     calls: dict[str, int] = {"interval": 0, "at": 0}
