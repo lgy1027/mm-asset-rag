@@ -82,6 +82,10 @@ htmlcov/
 .claude/
 /CLAUDE.md
 
+# CodeBuddy tooling state: per-user agent/IDE cache for this project. Like
+# `.claude/`, it is local-only and never committed.
+.codebuddy/
+
 # Personal eval/debug snapshots — point-in-time records of one corpus run,
 # not maintained as docs. Kept locally for reference, not published.
 /docs/eval-report.md
