@@ -75,6 +75,9 @@ def test_execute_uses_backend_for_image_modes_and_requires_image_for_image_to_im
         search_text_to_image=lambda *, query, top_k, search_filter: (
             calls.append(("text-to-image", query, top_k)) or []
         ),
+        search_text_image_sources=lambda *, query, top_k, search_filter: (
+            calls.append(("image-source-text", query, top_k)) or []
+        ),
         search_image=lambda *, image_path, top_k, search_filter: (
             calls.append(("image-to-image", image_path, top_k)) or []
         ),
@@ -86,7 +89,67 @@ def test_execute_uses_backend_for_image_modes_and_requires_image_for_image_to_im
     )
     with pytest.raises(SearchInputError, match="image_path required for image-to-image"):
         search.execute(SearchCommand(query="needle", mode=SearchMode.IMAGE_TO_IMAGE, top_k=3))
-    assert calls == [("text-to-image", "needle", 3)]
+    assert calls == [
+        ("text-to-image", "needle", 3),
+        ("image-source-text", "needle", 3),
+    ]
+
+
+def test_text_to_image_fuses_clip_hits_with_image_source_lexical_hits(monkeypatch) -> None:
+    """OCR/caption text must be able to surface an image CLIP ranked lower."""
+
+    def _hit(document_id: str, route: str, score: float) -> SearchHit:
+        return SearchHit(
+            route=route,
+            score=score,
+            asset_id=document_id,
+            title=document_id,
+            source_type="image",
+            source_path=f"images/{document_id}.jpg",
+            metadata={
+                "document_id": document_id,
+                "collection": "default",
+                "metadata": {},
+                "allowed_principals": [],
+            },
+        )
+
+    backend = SimpleNamespace(
+        search_text_to_image=lambda *, query, top_k, search_filter: [_hit("clip-only", "t2i", 0.9)],
+        search_text_image_sources=lambda *, query, top_k, search_filter: [
+            _hit("ocr-match", "image_source_text", 12.0)
+        ],
+    )
+    monkeypatch.setattr(
+        search_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            text_to_image_lexical_fusion=True,
+            text_to_image_lexical_weight=0.5,
+            min_score=0.0,
+        ),
+    )
+
+    hits = SearchService(backend=backend).execute(
+        SearchCommand(query="quarterly revenue", mode=SearchMode.TEXT_TO_IMAGE, top_k=5)
+    )
+
+    assert [hit.asset_id for hit in hits] == ["clip-only", "ocr-match"]
+
+    # Switching the fusion off restores the historical CLIP-only route.
+    monkeypatch.setattr(
+        search_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            text_to_image_lexical_fusion=False,
+            text_to_image_lexical_weight=0.5,
+            min_score=0.0,
+        ),
+    )
+    clip_only = SearchService(backend=backend).execute(
+        SearchCommand(query="quarterly revenue", mode=SearchMode.TEXT_TO_IMAGE, top_k=5)
+    )
+    assert [hit.asset_id for hit in clip_only] == ["clip-only"]
 
 
 def test_auto_mode_routes_picture_requests_to_image_search(monkeypatch) -> None:
@@ -289,6 +352,10 @@ def test_execute_passes_policy_filter_to_every_native_route(monkeypatch) -> None
             calls.append(("text-to-image", search_filter))
             return []
 
+        def search_text_image_sources(self, *, query, top_k, search_filter):
+            calls.append(("image-source-text", search_filter))
+            return []
+
         def search_image(self, *, image_path, top_k, search_filter):
             calls.append(("image-to-image", search_filter))
             return []
@@ -336,6 +403,7 @@ def test_execute_passes_policy_filter_to_every_native_route(monkeypatch) -> None
     assert calls == [
         ("text", expected),
         ("text-to-image", expected),
+        ("image-source-text", expected),
         ("image-to-image", expected),
         ("text", expected),
         ("text-to-image", expected),

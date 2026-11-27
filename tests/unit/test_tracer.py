@@ -357,6 +357,9 @@ def test_dispatch_search_emits_span(monkeypatch):
         def search_text_to_image(self, *, query, top_k, search_filter=None):
             return [hit]
 
+        def search_text_image_sources(self, *, query, top_k, search_filter=None):
+            return []
+
     service = SearchService(backend=StubBackend())
     hits = service.execute(
         SearchCommand(

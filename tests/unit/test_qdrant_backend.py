@@ -474,31 +474,26 @@ def test_filter_by_relevance_keeps_empty_input() -> None:
     assert _filter_by_relevance([], 0.22) == []
 
 
-# ─── qdrant_text_search source_type filter ───────────────────────────────
-# The default (include_image_sources=False) filter must exclude image-source
-# chunks but keep pdf AND document. An earlier implementation used
-# ``must=[source_type == "pdf"]``, which silently dropped every document
-# (docx/pptx/…) chunk — a freshly uploaded docx was indexed but never
-# returned by search. This pins the must_not(image) form.
+# ─── text-search source_type filters ─────────────────────────────────────
+# The text route must be able to (a) keep everything, (b) exclude image-source
+# chunks while keeping pdf AND document, and (c) keep *only* image-source
+# chunks (the TEXT_TO_IMAGE lexical fusion route). An earlier implementation
+# used ``must=[source_type == "pdf"]`` for (b), which silently dropped every
+# document (docx/pptx/…) chunk — a freshly uploaded docx was indexed but never
+# returned by search. These tests pin the ``must_not(image)`` form and the
+# image-only whitelist used by ``image_source_text_search``.
 
 
-def test_qdrant_text_search_includes_image_chunks(monkeypatch) -> None:
-    """The default text-search filter is ``must_not source_type == image``.
-
-    We capture the ``filter`` argument passed to ``_hybrid_text_query`` and
-    assert it carries a ``must_not`` clause matching ``image`` (not a
-    ``must`` clause matching ``pdf``). This is the regression the fix guards:
-    before the fix, a document chunk could never be returned.
-    """
-    captured: dict = {}
+def _capture_text_filter(monkeypatch) -> dict:
+    """Stub embedder / BM25 / Qdrant and capture the text-route filter."""
 
     def _fake_hybrid(*args, **kwargs):
         captured["filter"] = kwargs.get("text_filter")
         return []
 
+    captured: dict = {}
     monkeypatch.setattr(qdrant_search, "_hybrid_text_query", _fake_hybrid)
     monkeypatch.setattr(qdrant_search, "get_qdrant_client", MagicMock)
-    # Stub the embedder + bm25 helpers so no network / model is touched.
     monkeypatch.setattr(qdrant_search, "get_default_text_embedder", lambda: _NoSparseEmbedder())
     monkeypatch.setattr(qdrant_search, "_embed_bm25", lambda texts: [{"indices": [], "values": []}])
     monkeypatch.setattr(
@@ -506,34 +501,53 @@ def test_qdrant_text_search_includes_image_chunks(monkeypatch) -> None:
     )
     monkeypatch.setattr(qdrant_search, "_embedder_sparse_capability", lambda e: False)
     monkeypatch.setattr(qdrant_search, "_embedder_colbert_capability", lambda e: False)
+    return captured
+
+
+def test_qdrant_text_search_excludes_images_but_keeps_documents(monkeypatch) -> None:
+    """``include_image_sources=False`` filters images via ``must_not`` only.
+
+    A ``must=[source_type == "pdf"]`` whitelist would drop every document
+    chunk; asserting no ``source_type`` appears in ``must`` is the regression
+    guard for the docx-not-retrievable bug.
+    """
+    captured = _capture_text_filter(monkeypatch)
+
+    qdrant_search.text_search("query", top_k=5, include_image_sources=False)
+
+    flt = captured["filter"]
+    assert flt is not None
+    assert {(c.key, c.match.value) for c in (flt.must_not or [])} == {("source_type", "image")}
+    assert all(getattr(c, "key", None) != "source_type" for c in (flt.must or []))
+
+
+def test_qdrant_text_search_keeps_image_chunks_by_default(monkeypatch) -> None:
+    """The default route carries no source_type predicate: everything is searchable."""
+    captured = _capture_text_filter(monkeypatch)
 
     qdrant_search.text_search("query", top_k=5)
 
     flt = captured["filter"]
     assert flt is not None
     assert flt.must_not is None
+    assert all(getattr(c, "key", None) != "source_type" for c in (flt.must or []))
 
 
-def test_qdrant_text_search_no_filter_when_include_image_sources(monkeypatch) -> None:
-    """``include_image_sources=True`` disables the source_type filter entirely."""
-    captured: dict = {}
+def test_qdrant_image_source_text_search_keeps_only_image_chunks(monkeypatch) -> None:
+    """The image-source route is an image-only whitelist that keeps the ACL clause."""
+    captured = _capture_text_filter(monkeypatch)
 
-    def _fake_hybrid(*args, **kwargs):
-        captured["filter"] = kwargs.get("text_filter")
-        return []
-
-    monkeypatch.setattr(qdrant_search, "_hybrid_text_query", _fake_hybrid)
-    monkeypatch.setattr(qdrant_search, "get_qdrant_client", MagicMock)
-    monkeypatch.setattr(qdrant_search, "get_default_text_embedder", lambda: _NoSparseEmbedder())
-    monkeypatch.setattr(qdrant_search, "_embed_bm25", lambda texts: [{"indices": [], "values": []}])
-    monkeypatch.setattr(
-        qdrant_search, "_embed_bm25_zh_query", lambda q: {"indices": [], "values": []}
+    qdrant_search.image_source_text_search(
+        "query", top_k=3, search_filter=SearchFilter(collection="team", principal="alice")
     )
-    monkeypatch.setattr(qdrant_search, "_embedder_sparse_capability", lambda e: False)
-    monkeypatch.setattr(qdrant_search, "_embedder_colbert_capability", lambda e: False)
 
-    qdrant_search.text_search("query", top_k=5, include_image_sources=True)
-    assert captured["filter"].must_not is None
+    flt = captured["filter"]
+    assert flt is not None
+    assert flt.must_not is None
+    conditions = {(c.key, c.match.value) for c in (flt.must or []) if getattr(c, "match", None)}
+    assert conditions == {("source_type", "image"), ("collection", "team")}
+    # The policy filter's public-or-principal clause must survive the merge.
+    assert flt.should is not None
 
 
 # ─── get_qdrant_client singleton ─────────────────────────────────────────
@@ -1051,14 +1065,9 @@ def _make_chunk(text: str, metadata: dict):
 def test_searchable_text_prepends_title_and_context() -> None:
     from mm_asset_rag.backends.qdrant.indexing import _searchable_text
 
+    assert _searchable_text(_make_chunk("body", {"asset_title": "口播主题"})) == "口播主题\n\nbody"
     assert (
-        _searchable_text(_make_chunk("body", {"asset_title": "口播主题"}))
-        == "口播主题\n\nbody"
-    )
-    assert (
-        _searchable_text(
-            _make_chunk("body", {"asset_title": "T", "context": "chunk context"})
-        )
+        _searchable_text(_make_chunk("body", {"asset_title": "T", "context": "chunk context"}))
         == "T\n\nchunk context\n\nbody"
     )
     # No title / no context → bare body, matching pre-change behavior.
@@ -1066,9 +1075,7 @@ def test_searchable_text_prepends_title_and_context() -> None:
     assert _searchable_text(_make_chunk("body", {"context": "ctx"})) == "ctx\n\nbody"
 
 
-def test_index_embeds_title_but_payload_text_stays_raw(
-    monkeypatch, fake_qdrant_client
-) -> None:
+def test_index_embeds_title_but_payload_text_stays_raw(monkeypatch, fake_qdrant_client) -> None:
     """Embedding/BM25 input includes the title; stored payload text stays the
     raw body so evidence and answers are unpolluted."""
     chunk = _make_chunk(
@@ -1087,8 +1094,10 @@ def test_index_embeds_title_but_payload_text_stays_raw(
     monkeypatch.setattr(
         qdrant_indexing,
         "_embed_bm25",
-        lambda texts: captured_bm25_texts.extend(texts)
-        or [qdrant_indexing.models.SparseVector(indices=[1], values=[1.0])],
+        lambda texts: (
+            captured_bm25_texts.extend(texts)
+            or [qdrant_indexing.models.SparseVector(indices=[1], values=[1.0])]
+        ),
     )
     monkeypatch.setattr(qdrant_indexing, "get_qdrant_client", lambda: fake_qdrant_client)
     monkeypatch.setattr(qdrant_indexing, "text_collection", lambda dim: "v2_text")

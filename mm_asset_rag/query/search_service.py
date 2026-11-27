@@ -13,7 +13,9 @@ from ..core.paths import get_assets_dir
 from ..core.protocols import SearchBackend, SearchFilter
 from ..core.registry import get_active_backend
 from ..core.schema import SearchHit
+from ..core.settings import get_settings
 from .query_rewrite import hybrid_search_with_rewrite, text_search_with_rewrite
+from .retrieval import merge_hits
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +100,11 @@ class _PolicyFilteredBackend:
             query=query, top_k=top_k, search_filter=self._search_filter
         )
 
+    def search_text_image_sources(self, *, query: str, top_k: int) -> list[SearchHit]:
+        return self._backend.search_text_image_sources(
+            query=query, top_k=top_k, search_filter=self._search_filter
+        )
+
     def search_text_to_image(self, *, query: str, top_k: int) -> list[SearchHit]:
         return self._backend.search_text_to_image(
             query=query, top_k=top_k, search_filter=self._search_filter
@@ -161,6 +168,31 @@ def dispatch_search(
             principal=principal,
         )
     )
+
+
+def _image_source_lexical_hits(
+    backend: SearchBackend, *, query: str, top_k: int
+) -> list[SearchHit]:
+    """Lexical/BM25 recall restricted to image-source chunk text.
+
+    Feeds the ``TEXT_TO_IMAGE`` route: CLIP handles visual semantics while
+    this pass matches OCR text, VLM captions and tags — the text that lives
+    *inside* an image and that CLIP cannot recall reliably. Returns an empty
+    list when the fusion switch is off, its weight is non-positive, or the
+    route fails: the caller then keeps CLIP-only behaviour, so a lexical
+    outage never breaks image search.
+    """
+    settings = get_settings()
+    if not settings.text_to_image_lexical_fusion:
+        return []
+    if float(settings.text_to_image_lexical_weight) <= 0.0:
+        return []
+    try:
+        hits = backend.search_text_image_sources(query=query, top_k=top_k)
+        return [hit for hit in hits if isinstance(hit, SearchHit)]
+    except Exception as exc:  # best-effort enhancement, never fatal
+        log.warning("text-to-image lexical fusion unavailable (%s): %s", type(exc).__name__, exc)
+        return []
 
 
 class SearchService:
@@ -255,8 +287,23 @@ class SearchService:
             )
             return finish(hits)
         if mode is SearchMode.TEXT_TO_IMAGE:
+            clip_hits = native_backend.search_text_to_image(
+                query=command.query, top_k=command.top_k
+            )
+            lexical_hits = _image_source_lexical_hits(
+                native_backend, query=command.query, top_k=command.top_k
+            )
+            if not lexical_hits:
+                return finish(clip_hits)
+            settings = get_settings()
+            effective_min = settings.min_score if command.min_score is None else command.min_score
             return finish(
-                native_backend.search_text_to_image(query=command.query, top_k=command.top_k)
+                merge_hits(
+                    [clip_hits, lexical_hits],
+                    [1.0, float(settings.text_to_image_lexical_weight)],
+                    top_k=command.top_k,
+                    min_score=effective_min,
+                )
             )
         if mode is SearchMode.IMAGE_TO_IMAGE:
             if image_path is None:

@@ -111,6 +111,11 @@ class QdrantBackend:
     def search_text(self, *, query, top_k, search_filter=None):
         return search.text_search(query, top_k=top_k, search_filter=search_filter)
 
+    def search_text_image_sources(self, *, query, top_k, search_filter=None):
+        return search.image_source_text_search(
+            query, top_k=top_k, search_filter=search_filter
+        )
+
     def search_text_to_image(self, *, query, top_k, search_filter=None):
         return search.text_to_image_search(query, top_k=top_k, search_filter=search_filter)
 

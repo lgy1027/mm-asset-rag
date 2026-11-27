@@ -138,6 +138,10 @@ class SearchBackend(Protocol):
         self, *, query: str, top_k: int, search_filter: SearchFilter | None = None
     ) -> list[object]: ...
 
+    def search_text_image_sources(
+        self, *, query: str, top_k: int, search_filter: SearchFilter | None = None
+    ) -> list[object]: ...
+
     def search_text_to_image(
         self, *, query: str, top_k: int, search_filter: SearchFilter | None = None
     ) -> list[object]: ...

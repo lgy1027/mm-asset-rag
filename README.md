@@ -218,7 +218,9 @@ When no LLM is configured, the eval still runs (it measures retrieval only); `/a
 
 `mmrag eval --image` is a strict, deterministic retrieval gate for images: it
 runs the checked-in image qrels over the primitive `TEXT_TO_IMAGE` and
-`IMAGE_TO_IMAGE` routes only — query rewrite and reranking are bypassed — and
+`IMAGE_TO_IMAGE` routes only — query rewrite and reranking are bypassed; the
+`TEXT_TO_IMAGE` route itself fuses CLIP with an image-source lexical pass
+(`TEXT_TO_IMAGE_LEXICAL_FUSION`, still deterministic) — and
 **fails before any search** when a judged document is missing from the
 collection/principal. Text→image cases are split into Chinese
 (`text_to_image_zh`) and English (`text_to_image_en`) groups; each

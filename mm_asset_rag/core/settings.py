@@ -62,23 +62,27 @@ class Settings(BaseSettings):
         },
     }
 
-    @model_validator(mode="before")
-    @classmethod
-    def _apply_profile_defaults(cls, data: Any) -> Any:
-        """Fill unconfigured tuning knobs from the selected user profile."""
-        if not isinstance(data, dict):
-            return data
+    @model_validator(mode="after")
+    def _apply_profile_defaults(self) -> Settings:
+        """Fill unconfigured tuning knobs from the selected user profile.
 
-        values = dict(data)
+        Runs *after* every settings source is resolved (constructor kwargs,
+        ``.env``, environment) so ``RETRIEVAL_PROFILE=precision`` in ``.env``
+        applies the same defaults as one passed to the constructor. A knob
+        that came from an explicit source is listed in ``model_fields_set``
+        and always wins over the profile default. The previous
+        ``mode="before"`` form only saw constructor kwargs, so an
+        env/``.env``-selected profile silently applied none of its defaults.
+        """
         for profile_field, profiles in (
-            ("ingestion_profile", cls._INGESTION_PROFILE_DEFAULTS),
-            ("retrieval_profile", cls._RETRIEVAL_PROFILE_DEFAULTS),
+            ("ingestion_profile", type(self)._INGESTION_PROFILE_DEFAULTS),
+            ("retrieval_profile", type(self)._RETRIEVAL_PROFILE_DEFAULTS),
         ):
-            profile = values.get(profile_field, values.get(profile_field.upper(), "balanced"))
+            profile = getattr(self, profile_field)
             for field, default in profiles.get(profile, {}).items():
-                if field not in values and field.upper() not in values:
-                    values[field] = default
-        return values
+                if field not in self.model_fields_set:
+                    object.__setattr__(self, field, default)
+        return self
 
     # ─── Paths ───────────────────────────────────────────────────────────
     mm_asset_rag_home: Path | None = None
@@ -247,6 +251,21 @@ class Settings(BaseSettings):
     # ``image_path`` is supplied (previously 0.0 silently disabled the
     # route). Set to ``0.0`` to skip the route entirely.
     hybrid_weight_image_to_image: float = 0.15
+    # ─── Text→image lexical fusion ────────────────────────────────────────
+    # The ``TEXT_TO_IMAGE`` route embeds the query with the image encoder
+    # and matches CLIP vectors only, so a query naming text *inside* an
+    # image (a label on a slide, an OCR line, a VLM caption) can miss the
+    # correct image even though that image's chunk text contains the exact
+    # words. When ON, the route additionally runs a lexical/BM25 pass
+    # restricted to image-source chunks
+    # (``SearchBackend.search_text_image_sources``) and RRF-fuses both
+    # groups: CLIP keeps weight ``1.0``, the lexical group gets
+    # ``text_to_image_lexical_weight``. Set the switch to ``false`` (or the
+    # weight to ``0.0``) for the historical CLIP-only behaviour; the lexical
+    # pass is best-effort, so a failure degrades to CLIP-only instead of
+    # failing the search.
+    text_to_image_lexical_fusion: bool = True
+    text_to_image_lexical_weight: float = 0.5
     # ─── Per-intent RRF weights ───────────────────────────────────────────
     # ``hybrid_intent_routing_enabled`` is the master switch: when ON,
     # ``hybrid_search`` picks its weights via ``classify_intent(query)``
