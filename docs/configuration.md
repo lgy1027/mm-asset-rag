@@ -176,8 +176,19 @@ CLI, answer, and evaluation code do not depend on Qdrant helper functions.
 | `RRF_WEIGHT_BM25_ZH` | `1.0` | Per-channel RRF bias for the BM25-zh prefetch (raise to ~1.5 for Chinese-only recall) |
 | `MAX_CHUNKS_PER_PDF` | unset | Per-PDF chunk cap before text indexing |
 | `IMAGE_RELEVANCE_THRESHOLD` | `0.24` | CLIP cosine floor for image routes |
+| `TEXT_TO_IMAGE_LEXICAL_FUSION` | `true` | Fuse the `TEXT_TO_IMAGE` route with a lexical/BM25 pass over image-source chunk text (OCR, VLM caption, tags). `false` restores CLIP-only behaviour |
+| `TEXT_TO_IMAGE_LEXICAL_WEIGHT` | `0.5` | RRF weight of that lexical group (CLIP keeps `1.0`); `0.0` disables it |
 
 Changing `MAX_CHUNKS_PER_PDF` requires `mmrag reindex` to rebuild existing collections.
+
+`TEXT_TO_IMAGE_LEXICAL_FUSION` exists because CLIP matches the query's visual
+semantics only: a query that names text *inside* an image (a label on a slide,
+an OCR line, a caption) can miss the correct image even though that image's
+chunk text contains the exact words. With the switch on, the route also runs
+`SearchBackend.search_text_image_sources` (BM25 + dense restricted to
+`source_type=image` chunks) and RRF-fuses both groups. The lexical pass is
+best-effort — if it raises, the route degrades to CLIP-only. `mmrag eval --image`
+still bypasses query rewrite and reranking either way.
 
 ## Per-intent RRF weights
 

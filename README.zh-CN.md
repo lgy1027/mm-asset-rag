@@ -221,7 +221,9 @@ mmrag eval --v2 --collection default --principal local-user                     
 ### 图像检索评估
 
 `mmrag eval --image` 是严格、确定性的图像检索闸口:只走原生 `TEXT_TO_IMAGE`
-和 `IMAGE_TO_IMAGE` 路由 — 旁路查询改写和 rerank — 当有被评分的文档缺失于
+和 `IMAGE_TO_IMAGE` 路由 — 旁路查询改写和 rerank;`TEXT_TO_IMAGE` 路由自身会
+把 CLIP 与一次图片来源的文本检索融合(`TEXT_TO_IMAGE_LEXICAL_FUSION`,仍是
+确定性检索)— 当有被评分的文档缺失于
 collection/principal 时,会在发起任何搜索**之前**直接失败。文本→图像 case
 分成中文(`text_to_image_zh`)和英文(`text_to_image_en`)两组;每个
 图像→图像 case 会把查询图自身从 qrels 中排除,自匹配永远不会算命中。

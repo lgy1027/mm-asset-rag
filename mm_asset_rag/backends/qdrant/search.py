@@ -303,6 +303,7 @@ def qdrant_text_search(
     top_k: int = 5,
     *,
     include_image_sources: bool = True,
+    image_sources_only: bool = False,
     search_filter: SearchFilter | None = None,
 ) -> list[SearchHit]:
     """Hybrid text→text search.
@@ -327,6 +328,7 @@ def qdrant_text_search(
             query,
             top_k,
             include_image_sources=include_image_sources,
+            image_sources_only=image_sources_only,
             search_filter=search_filter,
         )
         span.update(
@@ -339,11 +341,32 @@ def qdrant_text_search(
         return hits
 
 
+def qdrant_image_source_text_search(
+    query: str,
+    top_k: int = 5,
+    *,
+    search_filter: SearchFilter | None = None,
+) -> list[SearchHit]:
+    """Text→text hybrid search restricted to image-source chunks.
+
+    Used by the TEXT_TO_IMAGE fusion path: OCR/caption text from images
+    participates in lexical/BM25 retrieval instead of relying on CLIP
+    cosine alone.
+    """
+    return qdrant_text_search(
+        query,
+        top_k=top_k,
+        image_sources_only=True,
+        search_filter=search_filter,
+    )
+
+
 def _qdrant_text_search_impl(
     query: str,
     top_k: int = 5,
     *,
     include_image_sources: bool = True,
+    image_sources_only: bool = False,
     search_filter: SearchFilter | None = None,
 ) -> list[SearchHit]:
     from ...query.query_preprocess import preprocess
@@ -377,7 +400,15 @@ def _qdrant_text_search_impl(
                 embed_colbert_query = None
 
     source_filter: models.Filter | None = None
-    if not include_image_sources:
+    if image_sources_only:
+        # Dedicated route for TEXT_TO_IMAGE fusion: retrieve only the
+        # image chunks whose text carries OCR + VLM caption + tags. This
+        # lets CLIP handle visual semantics while lexical/BM25 catches
+        # text-in-image and caption matches.
+        source_filter = models.Filter(
+            must=[models.FieldCondition(key="source_type", match=models.MatchValue(value="image"))]
+        )
+    elif not include_image_sources:
         # Exclude image-source chunks only — they carry placeholder text
         # ("图片标题: …") that pollutes text→text recall. The earlier
         # ``must=[source_type == "pdf"]`` form silently dropped every
@@ -577,6 +608,7 @@ def _payload_to_hit(route: str, score: float, payload: dict[str, object]) -> Sea
 
 hybrid_text_query = _hybrid_text_query
 text_search = qdrant_text_search
+image_source_text_search = qdrant_image_source_text_search
 text_to_image_search = qdrant_text_to_image_search
 image_to_image_search = qdrant_image_to_image_search
 point_to_hit = _point_to_hit
