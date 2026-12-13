@@ -177,6 +177,7 @@ CLI, answer, and evaluation code do not depend on Qdrant helper functions.
 | `MAX_CHUNKS_PER_PDF` | unset | Per-PDF chunk cap before text indexing |
 | `IMAGE_RELEVANCE_THRESHOLD` | `0.24` | CLIP cosine floor for image routes |
 | `IMAGE_MIN_LEXICAL_COVERAGE` | `0.0` | Opt-in negative gate: minimum fraction of query terms an image's OCR/caption text must cover. `0.0` (default) always returns CLIP top-k; try `0.2`–`0.4` once the corpus has OCR/VLM captions (image-to-image exempt) |
+| `IMAGE_GATE_MIN_EVIDENCE_CHARS` | `4` | Letters/CJK characters of caption+OCR text an image needs before the gate above applies; thinner evidence is exempt. Digits don't count, so stray OCR noise is not evidence |
 | `TEXT_TO_IMAGE_LEXICAL_FUSION` | `true` | Fuse the `TEXT_TO_IMAGE` route with a lexical/BM25 pass over image-source chunk text (OCR, VLM caption, tags). `false` restores CLIP-only behaviour |
 | `TEXT_TO_IMAGE_LEXICAL_WEIGHT` | `0.5` | RRF weight of that lexical group (CLIP keeps `1.0`); `0.0` disables it |
 
@@ -200,23 +201,30 @@ negative queries still filled every image result page in eval. The gate
 requires an image hit's OCR/caption text to cover at least that fraction of
 query terms, so an off-topic query can legitimately return zero results.
 
-It is off by default because it is only sound when images carry real text
-evidence. On a CLIP-only corpus (`mmrag ingest-image-eval` disables VLM/OCR,
-leaving just the English filename) a Chinese query covers 0% of terms, so
-enabling the gate would drop every correct image. Measured on the 48-image /
+It is off by default because coverage-only gating is unsound when images
+carry no text: on a CLIP-only corpus (`mmrag ingest-image-eval` disables
+VLM/OCR, leaving just the English filename) a Chinese query covers 0% of
+terms, so the gate dropped every correct image. Measured on the 48-image /
 35-query image eval (top_k 10, rewrite and rerank off):
 
 | Setting | positive hit_rate | recall@1 | recall@5 | negative empty |
 | --- | --- | --- | --- | --- |
 | `0.0` (default) | 1.000 | 0.210 | 0.963 | 0/8 |
-| `0.2` | 0.444 | 0.025 | 0.444 | 8/8 |
+| `0.2`, coverage only (was the default) | 0.444 | 0.025 | 0.444 | 8/8 |
+| `0.2`, evidence-aware | 0.963 | 0.198 | 0.901 | 0/8 |
 
-Per group with `0.2`: `text_to_image_zh` collapses from 1.000 to 0.000 hit
-rate (14/14 dropped — the only evidence is an English filename), while
-`text_to_image_en` keeps 0.667 and `image_to_image` is unaffected (exempt).
-So the gate buys a clean negative set at the cost of most cross-lingual
-recall; enable it only on a corpus with OCR/VLM captions, and re-run
-`mmrag eval --image` to confirm what it does to your recall before keeping it.
+With coverage only, `text_to_image_zh` collapsed from 1.000 to 0.000 hit rate
+(14/14 dropped). The evidence-aware form fixes that: an image is only gated
+when its caption/OCR text is long enough to have a chance of covering the
+query (`IMAGE_GATE_MIN_EVIDENCE_CHARS`), and title/tags/path never count.
+Measured, `text_to_image_zh` keeps 0.929, `text_to_image_en` 1.000, and
+`image_to_image` is unaffected — at the cost of one lost zh query.
+
+Negatives stay at 0/8 on this corpus either way, because every negative image
+here has no caption to score. The gate is therefore a precision lever for
+captioned corpora (slides, screenshots, docs figures), not for plain photo
+libraries; enable it after `mmrag eval --image` shows your corpus has caption
+text, and keep `0.0` when images are filename-only.
 
 Changing `MAX_CHUNKS_PER_PDF` requires `mmrag reindex` to rebuild existing collections.
 
