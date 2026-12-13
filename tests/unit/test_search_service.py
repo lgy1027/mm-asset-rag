@@ -103,6 +103,36 @@ def test_execute_filters_candidates_by_created_at_window(monkeypatch) -> None:
     assert [hit.asset_id for hit in windowed] == ["old"]
 
 
+def _image_parser_evidence(document_id: str, caption: str, ocr: str = "") -> str:
+    """Render an image chunk exactly like ``parsers.image_parser.parse_image``."""
+    return (
+        f"{document_id}\n\n"
+        f"图片标题：{document_id}\n"
+        f"图片标签：\n"
+        f"VLM 描述：{caption}\n"
+        f"OCR 文本：\n{ocr}\n"
+        f"原图：images/{document_id}.jpg"
+    )
+
+
+def _image_hit(document_id: str, evidence: str) -> SearchHit:
+    return SearchHit(
+        route="qdrant_text_to_image",
+        score=0.31,
+        asset_id=document_id,
+        title=document_id,
+        source_type="image",
+        source_path=f"images/{document_id}.jpg",
+        evidence=evidence,
+        metadata={
+            "document_id": document_id,
+            "collection": "default",
+            "metadata": {},
+            "allowed_principals": [],
+        },
+    )
+
+
 def test_image_negative_gate_drops_unrelated_images(monkeypatch) -> None:
     """Off-topic queries must be able to return zero image results.
 
@@ -114,26 +144,13 @@ def test_image_negative_gate_drops_unrelated_images(monkeypatch) -> None:
         "get_settings",
         lambda: SimpleNamespace(
             image_min_lexical_coverage=0.2,
+            image_gate_min_evidence_chars=4,
             retrieval_lexical_coverage_max_terms=12,
         ),
     )
 
-    def _image(document_id: str, evidence: str) -> SearchHit:
-        return SearchHit(
-            route="qdrant_text_to_image",
-            score=0.31,
-            asset_id=document_id,
-            title=document_id,
-            source_type="image",
-            source_path=f"images/{document_id}.jpg",
-            evidence=evidence,
-            metadata={
-                "document_id": document_id,
-                "collection": "default",
-                "metadata": {},
-                "allowed_principals": [],
-            },
-        )
+    def _image(document_id: str, caption: str) -> SearchHit:
+        return _image_hit(document_id, _image_parser_evidence(document_id, caption))
 
     hits = [
         _image("brain", "a photo of a human brain scan"),
@@ -162,6 +179,82 @@ def test_image_negative_gate_drops_unrelated_images(monkeypatch) -> None:
         )
     )
     assert {hit.asset_id for hit in i2i} == {"brain", "panda"}  # two distinct documents
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        pytest.param(
+            _image_parser_evidence("Caltech Panda 01", ""),
+            id="filename-only",
+        ),
+        pytest.param(
+            _image_parser_evidence("Caltech Panda 01", "", "è\n70.44"),
+            id="ocr-noise",
+        ),
+    ],
+)
+def test_image_gate_exempts_images_without_caption_text(monkeypatch, evidence) -> None:
+    """A gate that fires on filename-only images kills recall for free.
+
+    Enabling IMAGE_MIN_LEXICAL_COVERAGE on a CLIP-only corpus used to drop
+    every Chinese query (zh text->image hit_rate 1.000 -> 0.000): title,
+    tags and path are filename-derived, so coverage is 0 by construction.
+    Such hits carry no text the gate could score, so they stay.
+    """
+    monkeypatch.setattr(
+        search_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            image_min_lexical_coverage=0.2,
+            image_gate_min_evidence_chars=4,
+            retrieval_lexical_coverage_max_terms=12,
+        ),
+    )
+    hit = _image_hit("Caltech Panda 01", evidence)
+    monkeypatch.setattr(search_service, "text_search_with_rewrite", lambda *a, **k: [hit])
+
+    hits = SearchService(backend=SimpleNamespace()).execute(
+        SearchCommand(query="熊猫", mode=SearchMode.TEXT, top_k=5)
+    )
+
+    assert [result.asset_id for result in hits] == ["Caltech Panda 01"]
+
+
+def test_image_gate_still_fires_when_a_caption_exists(monkeypatch) -> None:
+    """The evidence floor must not disarm the gate on captioned corpora."""
+    monkeypatch.setattr(
+        search_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            image_min_lexical_coverage=0.2,
+            image_gate_min_evidence_chars=4,
+            retrieval_lexical_coverage_max_terms=12,
+        ),
+    )
+    hits = [
+        _image_hit("panda", _image_parser_evidence("panda", "大熊猫 黑白 动物")),
+        _image_hit("brain", _image_parser_evidence("brain", "human brain scan")),
+    ]
+    monkeypatch.setattr(search_service, "text_search_with_rewrite", lambda *a, **k: hits)
+
+    matched = SearchService(backend=SimpleNamespace()).execute(
+        SearchCommand(query="强化学习", mode=SearchMode.TEXT, top_k=5)
+    )
+
+    assert matched == []
+
+
+def test_image_text_evidence_excludes_filename_fields() -> None:
+    """Only caption and OCR count; title, tags and path never do."""
+    evidence = _image_parser_evidence("Caltech Panda 01", "大熊猫在吃竹子", "熊猫 100")
+    text = search_service._image_text_evidence(evidence)
+
+    assert "大熊猫在吃竹子" in text
+    assert "熊猫 100" in text
+    assert "Caltech" not in text
+    assert "images/" not in text
+    assert search_service._image_text_evidence("brain.jpg") == ""
 
 
 def test_image_negative_gate_is_off_by_default(monkeypatch) -> None:
@@ -333,6 +426,7 @@ def test_text_to_image_fuses_clip_hits_with_image_source_lexical_hits(monkeypatc
             text_to_image_lexical_weight=0.5,
             min_score=0.0,
             image_min_lexical_coverage=0.2,
+            image_gate_min_evidence_chars=4,
             retrieval_lexical_coverage_max_terms=12,
         ),
     )
@@ -352,6 +446,7 @@ def test_text_to_image_fuses_clip_hits_with_image_source_lexical_hits(monkeypatc
             text_to_image_lexical_weight=0.5,
             min_score=0.0,
             image_min_lexical_coverage=0.2,
+            image_gate_min_evidence_chars=4,
             retrieval_lexical_coverage_max_terms=12,
         ),
     )

@@ -104,23 +104,75 @@ def _aggregate_documents(hits: list[SearchHit], top_k: int) -> list[SearchHit]:
     )[:top_k]
 
 
+_IMAGE_LABELS = ("图片标题", "图片标签", "VLM 描述", "OCR 文本", "原图")
+_IMAGE_SEMANTIC_LABELS = ("VLM 描述", "OCR 文本")
+
+
+def _split_image_label(line: str) -> tuple[str | None, str]:
+    for label in _IMAGE_LABELS:
+        for colon in ("：", ":"):
+            prefix = f"{label}{colon}"
+            if line.startswith(prefix):
+                return label, line[len(prefix) :]
+    return None, line
+
+
+def _image_text_evidence(evidence: str) -> str:
+    """Return only an image chunk's caption + OCR text.
+
+    ``parsers.image_parser`` renders an image chunk as one labelled block::
+
+        <title> / 图片标题 / 图片标签 / VLM 描述 / OCR 文本 / 原图 <path>
+
+    Title, tags and the source path are all derived from the filename, so
+    they must not count as evidence for the negative gate: on a CLIP-only
+    corpus they are the *only* text an image has, a Chinese query then
+    covers 0% of it, and gating would drop every correct image.
+    """
+    kept: list[str] = []
+    in_ocr = False
+    for raw_line in evidence.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        label, value = _split_image_label(line)
+        if label is None:
+            if in_ocr:
+                kept.append(line)
+            continue
+        in_ocr = label == "OCR 文本"
+        if label in _IMAGE_SEMANTIC_LABELS and value.strip():
+            kept.append(value.strip())
+    return " ".join(kept)
+
+
+def _image_has_gate_evidence(hit: SearchHit, min_chars: int) -> bool:
+    """Whether a hit carries enough caption/OCR text for the gate to be sound."""
+    text = _image_text_evidence(hit.evidence)
+    return sum(1 for char in text if char.isalpha()) >= min_chars
+
+
 def _apply_knowledge_policy(hits: list[SearchHit], command: SearchCommand) -> list[SearchHit]:
     candidates = [hit for hit in hits if _matches_access_policy(hit, command)]
     # Image CLIP scores are always positive, so without a lexical floor even
     # an off-topic query returns a full page of unrelated pictures. Apply the
     # floor only to image hits: text/audio/video chunks already have their
     # own evidence gate inside the hybrid/text routes. image-to-image is
-    # exempt — its query is an image, not words.
-    threshold = float(get_settings().image_min_lexical_coverage)
+    # exempt — its query is an image, not words — and so is any image whose
+    # caption+OCR text is too thin to cover a query at all.
+    settings = get_settings()
+    threshold = float(settings.image_min_lexical_coverage)
     if threshold > 0.0 and command.mode is not SearchMode.IMAGE_TO_IMAGE and _terms(command.query):
+        evidence_floor = int(settings.image_gate_min_evidence_chars)
         candidates = [
             hit
             for hit in candidates
             if hit.source_type != "image"
+            or not _image_has_gate_evidence(hit, evidence_floor)
             or lexical_coverage(
                 command.query,
                 [hit],
-                max_terms=get_settings().retrieval_lexical_coverage_max_terms,
+                max_terms=settings.retrieval_lexical_coverage_max_terms,
             )
             >= threshold
         ]

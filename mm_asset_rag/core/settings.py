@@ -167,16 +167,25 @@ class Settings(BaseSettings):
     # relevant images still returns a full top-k — eval measured 8/8 negative
     # image cases returning false hits.
     #
-    # OFF by default (0.0) because the gate is only sound when images carry
-    # real OCR/caption text: on a CLIP-only corpus (e.g. `mmrag
-    # ingest-image-eval`, which disables VLM/OCR) the only evidence is an
-    # English filename, so a Chinese query covers 0% of terms and enabling
-    # the gate would drop every correct image. Turn it on (0.2 to 0.4) once the
-    # corpus has OCR/VLM captions and you have re-measured recall. Measured on
-    # that CLIP-only eval: 0.2 takes positive hit_rate 1.000 -> 0.444 (zh
-    # text->image 1.000 -> 0.000) while making negatives 8/8 empty. Numbers
-    # and the per-group table live in docs/configuration.md.
+    # OFF by default (0.0). The gate only helps when images carry real
+    # OCR/caption text; on a CLIP-only corpus (e.g. `mmrag ingest-image-eval`,
+    # which disables VLM/OCR) there is nothing to score, and gating only
+    # costs recall. Images whose caption+OCR text is too thin are exempt
+    # (see the evidence floor below), which is what keeps this knob from
+    # destroying cross-lingual recall: with that exemption the measured
+    # positive hit_rate at 0.2 is 0.963 vs 1.000 off, against 0.444 before
+    # the exemption existed. Turn it on (0.2 to 0.4) once the corpus has
+    # OCR/VLM captions; `docs/configuration.md` has the full table.
     image_min_lexical_coverage: float = 0.0
+    # Evidence floor for the image gate above. The gate scores query terms
+    # against an image's OCR/VLM caption text; an image that carries none
+    # (title/tags/path are filename-derived, so they don't count) cannot
+    # cover the query by construction, and gating it only drops a correct
+    # hit. Hits with fewer than this many letters/CJK characters of
+    # caption+OCR text are therefore exempt; digits are ignored so stray
+    # OCR noise ("è 70.44") does not count as evidence. 4 keeps a short
+    # real caption ("大熊猫 黑白 动物" = 7) gated and drops the noise.
+    image_gate_min_evidence_chars: int = 4
 
     # ─── Text embedding ───────────────────────────────────────────────────
     # Text embedding is always remote OpenAI-compatible `/embeddings`.
