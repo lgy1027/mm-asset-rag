@@ -131,6 +131,12 @@ class SearchFilter:
     principal: str | None = None
     source_types: tuple[str, ...] = ()
     path_prefixes: tuple[str, ...] = ()
+    # Inclusive epoch-second bounds on the asset's ingest timestamp. ``None``
+    # on either side leaves that bound open. Assets indexed before the
+    # ``created_at`` payload field existed never match a bounded query, so
+    # time-scoped search needs a reindex once.
+    created_after: float | None = None
+    created_before: float | None = None
 
     def __post_init__(self) -> None:
         if not self.collection:

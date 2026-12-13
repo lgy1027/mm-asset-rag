@@ -269,6 +269,8 @@ def command_search(args: argparse.Namespace) -> None:
             principal=args.principal,
             source_types=tuple(args.source_types or ()),
             path_prefixes=tuple(args.path_prefixes or ()),
+            created_after=args.created_after,
+            created_before=args.created_before,
         )
     except SearchInputError as exc:
         raise SystemExit(f"error: {exc}") from exc
@@ -718,6 +720,18 @@ def build_parser() -> argparse.ArgumentParser:
         dest="path_prefixes",
         action="append",
         help="Restrict to a path or folder prefix (e.g. contracts/2024); repeat for more",
+    )
+    search_cmd.add_argument(
+        "--created-after",
+        type=float,
+        default=None,
+        help="Only assets ingested at/after this epoch second",
+    )
+    search_cmd.add_argument(
+        "--created-before",
+        type=float,
+        default=None,
+        help="Only assets ingested at/before this epoch second",
     )
     search_cmd.set_defaults(func=command_search)
 

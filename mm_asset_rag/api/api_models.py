@@ -46,9 +46,12 @@ class _RouteRequest(BaseModel):
     collection: str = Field(..., min_length=1, max_length=200)
     metadata_filter: dict[str, str | int | float | bool] | None = None
     principal: str = Field(..., min_length=1, max_length=200)
-    # File-management filters: OR within each list, AND across the two.
+    # File-management filters: OR within each list, AND across fields.
     source_types: list[str] = Field(default_factory=list, max_length=16)
     path_prefixes: list[str] = Field(default_factory=list, max_length=16)
+    # Inclusive epoch-second bounds on the asset's ingest timestamp.
+    created_after: float | None = Field(default=None, ge=0)
+    created_before: float | None = Field(default=None, ge=0)
 
     @field_validator("image_path")
     @classmethod

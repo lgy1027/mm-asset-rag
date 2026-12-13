@@ -321,6 +321,16 @@ def _searchable_text(chunk) -> str:
     return "\n\n".join(parts)
 
 
+def _optional_float(value: object) -> float | None:
+    """Coerce a payload timestamp to ``float``, tolerating missing junk."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
 def _path_prefixes(relative_path: str) -> list[str]:
     """Every directory prefix of a file path, including the file itself.
 
@@ -335,7 +345,7 @@ def _path_prefixes(relative_path: str) -> list[str]:
 
 def _v2_payload(chunk) -> dict[str, object]:
     """Build the explicit document/version/chunk/source/policy payload."""
-    return {
+    payload: dict[str, object] = {
         "document_id": chunk.document_id,
         "title": str(chunk.metadata.get("title") or chunk.metadata.get("asset_title") or ""),
         "chunk_id": chunk.chunk_id,
@@ -353,6 +363,13 @@ def _v2_payload(chunk) -> dict[str, object]:
         "metadata": _without_asset_id(dict(chunk.access_policy.metadata)),
         "chunk_metadata": _without_asset_id(dict(chunk.metadata)),
     }
+    # Only written when known: a range filter does not match missing points,
+    # so an absent key keeps pre-existing (un-timestamped) data out of
+    # time-scoped queries instead of silently including it.
+    created_at = _optional_float(chunk.metadata.get("created_at"))
+    if created_at is not None:
+        payload["created_at"] = created_at
+    return payload
 
 
 def _payload_schema_for(value: object) -> models.PayloadSchemaType:
@@ -374,6 +391,7 @@ def _ensure_payload_indexes(client, collection_name: str, documents: list) -> No
         "source_type": models.PayloadSchemaType.KEYWORD,
         "source_path": models.PayloadSchemaType.KEYWORD,
         "path_prefixes": models.PayloadSchemaType.KEYWORD,
+        "created_at": models.PayloadSchemaType.FLOAT,
         "cache_id": models.PayloadSchemaType.KEYWORD,
         "ordinal": models.PayloadSchemaType.INTEGER,
         "collection": models.PayloadSchemaType.KEYWORD,

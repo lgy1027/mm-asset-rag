@@ -379,6 +379,13 @@ class IngestWorkflow:
         for ordinal, document in enumerate(documents):
             if not isinstance(document, ParsedChunk):
                 raise TypeError("parser output must be ParsedChunk")
+            metadata = _without_asset_identity(document.metadata)
+            # ``created_at`` drives the file-management time filter. It is
+            # stamped at ingest from the persisted record (upload time, or
+            # the file mtime) so queries can restrict to "last month" and
+            # so on without scanning documents.jsonl.
+            if record.created_at is not None:
+                metadata = {**metadata, "created_at": float(record.created_at)}
             chunks.append(
                 Chunk.create(
                     document=record.document,
@@ -387,7 +394,7 @@ class IngestWorkflow:
                     text=document.text,
                     source=record.document.source,
                     access_policy=record.document.access_policy,
-                    metadata=_without_asset_identity(document.metadata),
+                    metadata=metadata,
                 )
             )
         return chunks

@@ -57,6 +57,52 @@ def test_dispatch_search_builds_file_management_filters(monkeypatch) -> None:
     assert commands[0].path_prefixes == ("contracts/2024",)
 
 
+def test_execute_filters_candidates_by_created_at_window(monkeypatch) -> None:
+    """Time-scoped search must exclude assets outside the requested window."""
+
+    def _hit(document_id: str, created_at: float | None) -> SearchHit:
+        metadata: dict[str, object] = {
+            "document_id": document_id,
+            "collection": "default",
+            "metadata": {},
+            "allowed_principals": [],
+        }
+        if created_at is not None:
+            metadata["created_at"] = created_at
+        return SearchHit(
+            route="qdrant_text",
+            score=0.9,
+            asset_id=document_id,
+            title=document_id,
+            source_type="document",
+            source_path=f"docs/{document_id}.pdf",
+            evidence="body",
+            metadata=metadata,
+        )
+
+    hits = [
+        _hit("old", 1_700_000_000.0),
+        _hit("new", 1_720_000_000.0),
+        _hit("untimed", None),
+    ]
+    monkeypatch.setattr(search_service, "text_search_with_rewrite", lambda *a, **k: hits)
+
+    result = SearchService(backend=SimpleNamespace()).execute(
+        SearchCommand(query="needle", mode=SearchMode.TEXT, created_after=1_710_000_000.0)
+    )
+    assert [hit.asset_id for hit in result] == ["new"]
+
+    windowed = SearchService(backend=SimpleNamespace()).execute(
+        SearchCommand(
+            query="needle",
+            mode=SearchMode.TEXT,
+            created_after=1_690_000_000.0,
+            created_before=1_710_000_000.0,
+        )
+    )
+    assert [hit.asset_id for hit in windowed] == ["old"]
+
+
 def test_image_negative_gate_drops_unrelated_images(monkeypatch) -> None:
     """Off-topic queries must be able to return zero image results."""
 

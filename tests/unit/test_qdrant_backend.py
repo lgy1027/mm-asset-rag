@@ -338,6 +338,61 @@ def test_native_policy_filter_matches_folder_prefix() -> None:
     )  # AND across fields
 
 
+def test_native_policy_filter_matches_created_at_range() -> None:
+    client = QdrantClient(":memory:")
+    client.create_collection(
+        collection_name="times",
+        vectors_config=models.VectorParams(size=2, distance=models.Distance.COSINE),
+    )
+    client.upsert(
+        collection_name="times",
+        points=[
+            models.PointStruct(
+                id=1,
+                vector=[1.0, 0.0],
+                payload={
+                    "collection": "team",
+                    "created_at": 1_700_000_000.0,
+                    "allowed_principals": [],
+                },
+            ),
+            models.PointStruct(
+                id=2,
+                vector=[1.0, 0.0],
+                payload={
+                    "collection": "team",
+                    "created_at": 1_720_000_000.0,
+                    "allowed_principals": [],
+                },
+            ),
+            models.PointStruct(  # pre-existing record: no timestamp at all
+                id=3,
+                vector=[1.0, 0.0],
+                payload={"collection": "team", "allowed_principals": []},
+            ),
+        ],
+    )
+
+    def ids(**kwargs) -> set[int]:
+        return {
+            int(p.id)
+            for p in client.query_points(
+                collection_name="times", query=[1.0, 0.0], limit=10, **kwargs
+            ).points
+        }
+
+    after = SearchFilter(collection="team", created_after=1_710_000_000.0)
+    assert ids(query_filter=qdrant_search._native_policy_filter(after)) == {2}
+
+    window = SearchFilter(
+        collection="team", created_after=1_690_000_000.0, created_before=1_710_000_000.0
+    )
+    assert ids(query_filter=qdrant_search._native_policy_filter(window)) == {1}
+
+    # Un-timestamped points never match a bounded query (documented, needs reindex).
+    assert 3 not in ids(query_filter=qdrant_search._native_policy_filter(after))
+
+
 def test_native_public_acl_filter_treats_explicit_empty_list_as_public() -> None:
     """The public clause is ``values_count <= 0`` on ``allowed_principals``."""
     client = QdrantClient(":memory:")
