@@ -267,6 +267,8 @@ def command_search(args: argparse.Namespace) -> None:
             collection=args.collection,
             metadata_filter=args.metadata_filter,
             principal=args.principal,
+            source_types=tuple(args.source_types or ()),
+            path_prefixes=tuple(args.path_prefixes or ()),
         )
     except SearchInputError as exc:
         raise SystemExit(f"error: {exc}") from exc
@@ -704,6 +706,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=json.loads,
         default=None,
         help="JSON object of required policy metadata",
+    )
+    search_cmd.add_argument(
+        "--source-type",
+        dest="source_types",
+        action="append",
+        help="Restrict to a source type (document/image/video/audio); repeat to allow more",
+    )
+    search_cmd.add_argument(
+        "--path-prefix",
+        dest="path_prefixes",
+        action="append",
+        help="Restrict to a path or folder prefix (e.g. contracts/2024); repeat for more",
     )
     search_cmd.set_defaults(func=command_search)
 

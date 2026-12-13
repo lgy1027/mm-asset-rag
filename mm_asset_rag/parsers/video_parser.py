@@ -189,6 +189,23 @@ def _cap_scenes(scenes: list[tuple[float, float]], cap: int) -> list[tuple[float
     return [scenes[round(i * step)] for i in range(cap)]
 
 
+def _cap_samples(samples: list[tuple], cap: int) -> list[tuple]:
+    """Evenly downsample frame samples to at most ``cap``, endpoints kept.
+
+    Works on the ``(frame, start, end)`` triples produced by both sampling
+    paths (scene cuts and fixed interval). Applied *before* captioning so a
+    long video costs at most ``cap`` VLM calls and index slots, which is what
+    keeps a 50k-file on-device index within budget. ``cap <= 0`` keeps the
+    historical uncapped behaviour.
+    """
+    if cap <= 0 or len(samples) <= cap:
+        return samples
+    if cap == 1:
+        return [samples[0]]
+    step = (len(samples) - 1) / (cap - 1)
+    return [samples[round(i * step)] for i in range(cap)]
+
+
 def _scene_samples(
     asset: IngestAsset,
     frames_dir: Path,
@@ -253,6 +270,12 @@ def _frame_chunks(asset: IngestAsset, probe: dict) -> list[ParsedChunk]:
             (frame, round(i * interval, 3), round(min((i + 1) * interval, total), 3))
             for i, frame in enumerate(frames)
         ]
+
+    # Cap before captioning: both the scene and interval paths can produce
+    # dozens of frames for long footage, but each costs a VLM call + an
+    # index slot. Downsampling here (not in _effective_interval) preserves
+    # short-video coverage while bounding the on-device index budget.
+    samples = _cap_samples(samples, int(settings.video_max_frames))
 
     chunks: list[ParsedChunk] = []
     previous: Path | None = None

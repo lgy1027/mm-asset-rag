@@ -116,6 +116,21 @@ def _native_policy_filter(search_filter: SearchFilter | None) -> models.Filter:
         models.FieldCondition(key=f"metadata.{key}", match=models.MatchValue(value=value))
         for key, value in policy.metadata.items()
     )
+    # File-management filters: OR inside a field, AND across fields. Existing
+    # callers pass empty tuples, so no clause is added and behaviour is
+    # unchanged (including for indices built before path_prefixes existed).
+    if policy.source_types:
+        must.append(
+            models.FieldCondition(
+                key="source_type", match=models.MatchAny(any=list(policy.source_types))
+            )
+        )
+    if policy.path_prefixes:
+        must.append(
+            models.FieldCondition(
+                key="path_prefixes", match=models.MatchAny(any=list(policy.path_prefixes))
+            )
+        )
     public = models.Filter(
         must=[
             models.FieldCondition(key="allowed_principals", values_count=models.ValuesCount(lte=0))

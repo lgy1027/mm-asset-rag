@@ -14,6 +14,7 @@ from ..core.protocols import SearchBackend, SearchFilter
 from ..core.registry import get_active_backend
 from ..core.schema import SearchHit
 from ..core.settings import get_settings
+from .evidence_policy import _terms, lexical_coverage
 from .query_rewrite import hybrid_search_with_rewrite, text_search_with_rewrite
 from .retrieval import merge_hits
 
@@ -42,6 +43,8 @@ class SearchCommand:
     collection: str | None = None
     metadata_filter: dict[str, object] | None = None
     principal: str | None = None
+    source_types: tuple[str, ...] = ()
+    path_prefixes: tuple[str, ...] = ()
 
 
 class SearchInputError(ValueError):
@@ -58,6 +61,15 @@ def _matches_access_policy(hit: SearchHit, command: SearchCommand) -> bool:
         policy_metadata = {}
     for key, expected in (command.metadata_filter or {}).items():
         if policy_metadata.get(key) != expected:
+            return False
+    if command.source_types and metadata.get("source_type") not in command.source_types:
+        return False
+    if command.path_prefixes:
+        source_path = str(metadata.get("source_path") or "")
+        if not any(
+            source_path == prefix or source_path.startswith(prefix + "/")
+            for prefix in command.path_prefixes
+        ):
             return False
     principals = metadata.get("allowed_principals")
     if not isinstance(principals, (list, tuple)):
@@ -82,9 +94,26 @@ def _aggregate_documents(hits: list[SearchHit], top_k: int) -> list[SearchHit]:
 
 
 def _apply_knowledge_policy(hits: list[SearchHit], command: SearchCommand) -> list[SearchHit]:
-    return _aggregate_documents(
-        [hit for hit in hits if _matches_access_policy(hit, command)], command.top_k
-    )
+    candidates = [hit for hit in hits if _matches_access_policy(hit, command)]
+    # Image CLIP scores are always positive, so without a lexical floor even
+    # an off-topic query returns a full page of unrelated pictures. Apply the
+    # floor only to image hits: text/audio/video chunks already have their
+    # own evidence gate inside the hybrid/text routes. image-to-image is
+    # exempt — its query is an image, not words.
+    threshold = float(get_settings().image_min_lexical_coverage)
+    if threshold > 0.0 and command.mode is not SearchMode.IMAGE_TO_IMAGE and _terms(command.query):
+        candidates = [
+            hit
+            for hit in candidates
+            if hit.source_type != "image"
+            or lexical_coverage(
+                command.query,
+                [hit],
+                max_terms=get_settings().retrieval_lexical_coverage_max_terms,
+            )
+            >= threshold
+        ]
+    return _aggregate_documents(candidates, command.top_k)
 
 
 class _PolicyFilteredBackend:
@@ -155,6 +184,8 @@ def dispatch_search(
     collection: str | None = None,
     metadata_filter: dict[str, object] | None = None,
     principal: str | None = None,
+    source_types: tuple[str, ...] = (),
+    path_prefixes: tuple[str, ...] = (),
 ) -> list[SearchHit]:
     """Execute one primitive request through the typed search command boundary."""
     return get_search_service().execute(
@@ -166,6 +197,8 @@ def dispatch_search(
             collection=collection,
             metadata_filter=metadata_filter,
             principal=principal,
+            source_types=source_types,
+            path_prefixes=path_prefixes,
         )
     )
 
@@ -241,6 +274,8 @@ class SearchService:
                 collection=command.collection or "default",
                 metadata=command.metadata_filter or {},
                 principal=command.principal,
+                source_types=command.source_types,
+                path_prefixes=command.path_prefixes,
             ),
         )
 
