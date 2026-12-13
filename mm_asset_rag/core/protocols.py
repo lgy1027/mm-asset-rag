@@ -116,11 +116,21 @@ class ImageEmbedderProtocol(Protocol):
 
 @dataclass(frozen=True)
 class SearchFilter:
-    """Policy predicates that a vector backend applies before ranking."""
+    """Policy predicates that a vector backend applies before ranking.
+
+    ``source_types`` and ``path_prefixes`` are *file-management* filters:
+    both must be satisfied when supplied (AND), and multiple values inside
+    one field are OR-ed. An empty tuple means "no constraint" — this keeps
+    existing callers unchanged. Backends that lack the corresponding
+    payload fields should ignore them (or return no hits); see each
+    adapter's translation layer for details.
+    """
 
     collection: str = "default"
     metadata: Mapping[str, object] = field(default_factory=dict)
     principal: str | None = None
+    source_types: tuple[str, ...] = ()
+    path_prefixes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.collection:

@@ -176,8 +176,22 @@ CLI, answer, and evaluation code do not depend on Qdrant helper functions.
 | `RRF_WEIGHT_BM25_ZH` | `1.0` | Per-channel RRF bias for the BM25-zh prefetch (raise to ~1.5 for Chinese-only recall) |
 | `MAX_CHUNKS_PER_PDF` | unset | Per-PDF chunk cap before text indexing |
 | `IMAGE_RELEVANCE_THRESHOLD` | `0.24` | CLIP cosine floor for image routes |
+| `IMAGE_MIN_LEXICAL_COVERAGE` | `0.2` | Minimum fraction of query terms an image's OCR/caption text must cover; `0.0` restores "always return top-k" (image-to-image exempt) |
 | `TEXT_TO_IMAGE_LEXICAL_FUSION` | `true` | Fuse the `TEXT_TO_IMAGE` route with a lexical/BM25 pass over image-source chunk text (OCR, VLM caption, tags). `false` restores CLIP-only behaviour |
 | `TEXT_TO_IMAGE_LEXICAL_WEIGHT` | `0.5` | RRF weight of that lexical group (CLIP keeps `1.0`); `0.0` disables it |
+
+`source_types` and `path_prefixes` are file-management filters exposed on
+`SearchCommand`, `/query`, `/chat` and `mmrag search --source-type / --path-prefix`.
+Values inside one filter are OR-ed, the two filters are AND-ed, and both are
+applied natively by Qdrant before ranking and again by the service layer as
+a backstop. `path_prefixes` match directory prefixes without a trailing
+slash (`contracts/2024` matches `contracts/2024/a.pdf`) and require a
+`mmrag reindex` so existing points gain the `path_prefixes` payload field.
+
+`IMAGE_MIN_LEXICAL_COVERAGE` exists because CLIP cosine is always positive:
+negative queries still filled every image result page in eval. The gate
+requires an image hit's OCR/caption text to cover at least that fraction of
+query terms, so an off-topic query can legitimately return zero results.
 
 Changing `MAX_CHUNKS_PER_PDF` requires `mmrag reindex` to rebuild existing collections.
 
@@ -552,6 +566,7 @@ unchanged. Design and roadmap: [`docs/design-audio-video.md`](design-audio-video
 | `ASR_HTTP_TIMEOUT` | `300.0` | Per-request timeout (seconds) |
 | `ENABLE_VLM` | `false` | Global opt-in for image/video frame captions; CLI `--vlm` overrides per task |
 | `VIDEO_SCENE_THRESHOLD` | `27.0` | PySceneDetect threshold; requires the `[scenes]` extra, otherwise fixed-interval sampling is used |
+| `VIDEO_MAX_FRAMES` | `8` | Hard cap on VLM-captioned keyframes per video regardless of duration; `0` restores uncapped sampling |
 
 `INGESTION_PROFILE` does **not** control ASR or VLM: `precision` only
 changes PDF/chunking settings. Frame captions are enabled solely by

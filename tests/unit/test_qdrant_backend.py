@@ -137,6 +137,7 @@ def test_text_index_payload_is_v2_allowlist_and_creates_native_policy_indexes(
         "source_provider",
         "source_type",
         "source_path",
+        "path_prefixes",
         "collection",
         "allowed_principals",
         "metadata",
@@ -244,6 +245,97 @@ def test_native_policy_filter_is_applied_to_text_and_image_routes(
             ("metadata.department", "search"),
         }
         assert native_filter.should is not None
+
+
+def test_path_prefixes_payload_lists_every_directory() -> None:
+    assert qdrant_indexing._path_prefixes("a/b/report.pdf") == ["a", "a/b", "a/b/report.pdf"]
+    assert qdrant_indexing._path_prefixes("report.pdf") == ["report.pdf"]
+    assert qdrant_indexing._path_prefixes("") == []
+
+
+def test_native_policy_filter_translates_file_management_predicates() -> None:
+    flt = qdrant_search._native_policy_filter(
+        SearchFilter(
+            collection="team",
+            source_types=("image", "video"),
+            path_prefixes=("a/b", "c"),
+            principal="alice",
+        )
+    )
+    match_values = {
+        c.key: (tuple(c.match.any) if isinstance(c.match, models.MatchAny) else (c.match.value,))
+        for c in (flt.must or [])
+        if getattr(c, "match", None)
+    }
+    assert match_values["source_type"] == ("image", "video")
+    assert match_values["path_prefixes"] == ("a/b", "c")
+    assert match_values["collection"] == ("team",)
+
+    # Empty tuples add no clause — legacy callers are unaffected.
+    bare = qdrant_search._native_policy_filter(SearchFilter(collection="team"))
+    assert all(
+        getattr(c, "key", None) not in {"source_type", "path_prefixes"} for c in (bare.must or [])
+    )
+
+
+def test_native_policy_filter_matches_folder_prefix() -> None:
+    client = QdrantClient(":memory:")
+    client.create_collection(
+        collection_name="paths",
+        vectors_config=models.VectorParams(size=2, distance=models.Distance.COSINE),
+    )
+    client.upsert(
+        collection_name="paths",
+        points=[
+            models.PointStruct(
+                id=1,
+                vector=[1.0, 0.0],
+                payload={
+                    "collection": "team",
+                    "source_type": "image",
+                    "path_prefixes": ["a", "a/b", "a/b/x.jpg"],
+                    "allowed_principals": [],
+                },
+            ),
+            models.PointStruct(
+                id=2,
+                vector=[1.0, 0.0],
+                payload={
+                    "collection": "team",
+                    "source_type": "document",
+                    "path_prefixes": ["c", "c/y.pdf"],
+                    "allowed_principals": [],
+                },
+            ),
+        ],
+    )
+
+    def ids(**kwargs) -> set[int]:
+        return {
+            int(p.id)
+            for p in client.query_points(
+                collection_name="paths", query=[1.0, 0.0], limit=10, **kwargs
+            ).points
+        }
+
+    assert ids(
+        query_filter=qdrant_search._native_policy_filter(
+            SearchFilter(collection="team", path_prefixes=("a/b",))
+        )
+    ) == {1}
+    assert ids(
+        query_filter=qdrant_search._native_policy_filter(
+            SearchFilter(collection="team", source_types=("document",))
+        )
+    ) == {2}
+    assert (
+        ids(
+            query_filter=qdrant_search._native_policy_filter(
+                SearchFilter(collection="team", path_prefixes=("a/b",), source_types=("document",))
+            )
+        )
+        == set()
+    )  # AND across fields
 
 
 def test_native_public_acl_filter_treats_explicit_empty_list_as_public() -> None:

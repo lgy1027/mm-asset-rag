@@ -15,6 +15,7 @@ from mm_asset_rag.query.search_service import (
     SearchInputError,
     SearchMode,
     SearchService,
+    dispatch_search,
 )
 
 
@@ -36,6 +37,112 @@ def test_dispatch_search_builds_one_transport_neutral_command(monkeypatch) -> No
         is None
     )
     assert commands == [SearchCommand(query="needle", mode=SearchMode.HYBRID, top_k=3)]
+
+
+def test_dispatch_search_builds_file_management_filters(monkeypatch) -> None:
+    commands: list[SearchCommand] = []
+    monkeypatch.setattr(
+        search_service, "get_search_service", lambda: SimpleNamespace(execute=commands.append)
+    )
+
+    dispatch_search(
+        query="合同",
+        mode="hybrid",
+        image_path=None,
+        top_k=3,
+        source_types=("document", "video"),
+        path_prefixes=("contracts/2024",),
+    )
+    assert commands[0].source_types == ("document", "video")
+    assert commands[0].path_prefixes == ("contracts/2024",)
+
+
+def test_image_negative_gate_drops_unrelated_images(monkeypatch) -> None:
+    """Off-topic queries must be able to return zero image results."""
+
+    def _image(document_id: str, evidence: str) -> SearchHit:
+        return SearchHit(
+            route="qdrant_text_to_image",
+            score=0.31,
+            asset_id=document_id,
+            title=document_id,
+            source_type="image",
+            source_path=f"images/{document_id}.jpg",
+            evidence=evidence,
+            metadata={
+                "document_id": document_id,
+                "collection": "default",
+                "metadata": {},
+                "allowed_principals": [],
+            },
+        )
+
+    hits = [
+        _image("brain", "a photo of a human brain scan"),
+        _image("panda", "大熊猫 黑白 动物"),
+    ]
+    monkeypatch.setattr(search_service, "text_search_with_rewrite", lambda *a, **k: hits)
+    service = SearchService(backend=SimpleNamespace())
+
+    # Chinese query with no matching OCR/caption → empty (ask for "熊猫" but
+    # the only matching image is labelled 大熊猫, whose bigrams don't cover it).
+    off_topic = service.execute(SearchCommand(query="强化学习", mode=SearchMode.TEXT, top_k=5))
+    assert off_topic == []
+
+    # A query whose terms do appear in the caption survives the gate.
+    on_topic = service.execute(SearchCommand(query="大熊猫 黑白", mode=SearchMode.TEXT, top_k=5))
+    assert [hit.asset_id for hit in on_topic] == ["panda"]
+
+    # image-to-image is exempt: its query is a picture, not words.
+    monkeypatch.setattr(search_service, "resolve_sandboxed_image_path", lambda _: Path("q.png"))
+    backend = SimpleNamespace(
+        search_image=lambda *, image_path, top_k, search_filter: hits,
+    )
+    i2i = SearchService(backend=backend).execute(
+        SearchCommand(
+            query="brain.jpg", mode=SearchMode.IMAGE_TO_IMAGE, image_path="q.png", top_k=5
+        )
+    )
+    assert {hit.asset_id for hit in i2i} == {"brain", "panda"}  # two distinct documents
+
+
+def test_execute_applies_file_management_filters_to_candidates(monkeypatch) -> None:
+    """Service-layer filter is the backstop when a backend ignores native predicates."""
+
+    def _hit(document_id: str, source_type: str, path: str) -> SearchHit:
+        return SearchHit(
+            route="qdrant_text",
+            score=0.9,
+            asset_id=document_id,
+            title=document_id,
+            source_type=source_type,
+            source_path=path,
+            metadata={
+                "document_id": document_id,
+                "collection": "default",
+                "source_type": source_type,
+                "source_path": path,
+                "metadata": {},
+                "allowed_principals": [],
+            },
+        )
+
+    hits = [
+        _hit("wanted", "document", "contracts/2024/a.pdf"),
+        _hit("wrong-type", "image", "contracts/2024/a.jpg"),
+        _hit("wrong-folder", "document", "notes/a.pdf"),
+    ]
+    monkeypatch.setattr(search_service, "text_search_with_rewrite", lambda *a, **k: hits)
+
+    result = SearchService(backend=SimpleNamespace()).execute(
+        SearchCommand(
+            query="合同",
+            mode=SearchMode.TEXT,
+            source_types=("document",),
+            path_prefixes=("contracts/2024",),
+        )
+    )
+    assert [hit.asset_id for hit in result] == ["wanted"]
 
 
 def test_execute_forwards_per_call_min_score_to_text_and_hybrid_rewrite(monkeypatch) -> None:
@@ -106,6 +213,7 @@ def test_text_to_image_fuses_clip_hits_with_image_source_lexical_hits(monkeypatc
             title=document_id,
             source_type="image",
             source_path=f"images/{document_id}.jpg",
+            evidence="quarterly revenue chart",
             metadata={
                 "document_id": document_id,
                 "collection": "default",
@@ -127,6 +235,8 @@ def test_text_to_image_fuses_clip_hits_with_image_source_lexical_hits(monkeypatc
             text_to_image_lexical_fusion=True,
             text_to_image_lexical_weight=0.5,
             min_score=0.0,
+            image_min_lexical_coverage=0.2,
+            retrieval_lexical_coverage_max_terms=12,
         ),
     )
 
@@ -144,6 +254,8 @@ def test_text_to_image_fuses_clip_hits_with_image_source_lexical_hits(monkeypatc
             text_to_image_lexical_fusion=False,
             text_to_image_lexical_weight=0.5,
             min_score=0.0,
+            image_min_lexical_coverage=0.2,
+            retrieval_lexical_coverage_max_terms=12,
         ),
     )
     clip_only = SearchService(backend=backend).execute(

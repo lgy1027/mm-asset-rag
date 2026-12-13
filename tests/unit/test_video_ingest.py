@@ -412,9 +412,7 @@ def test_caption_frame_reads_chat_completion_json_body(tmp_path, monkeypatch):
     frame.write_bytes(b"\xff\xd8\xff\xe0")
     body = {"choices": [{"message": {"content": " 画面显示海底鱼群游动 "}}]}
     monkeypatch.setattr(video_parser, "get_settings", _fake_settings)
-    monkeypatch.setattr(
-        video_parser, "post_chat_completion", lambda *a, **k: _fake_response(body)
-    )
+    monkeypatch.setattr(video_parser, "post_chat_completion", lambda *a, **k: _fake_response(body))
     assert video_parser._caption_frame(frame, timeout=10, temperature=0.1) == "画面显示海底鱼群游动"
 
 
@@ -432,9 +430,7 @@ def test_caption_frame_falls_back_to_reasoning_field(tmp_path, monkeypatch):
         ]
     }
     monkeypatch.setattr(video_parser, "get_settings", _fake_settings)
-    monkeypatch.setattr(
-        video_parser, "post_chat_completion", lambda *a, **k: _fake_response(body)
-    )
+    monkeypatch.setattr(video_parser, "post_chat_completion", lambda *a, **k: _fake_response(body))
     caption = video_parser._caption_frame(frame, timeout=10, temperature=0.1)
     assert "水下场景" in caption
 
@@ -467,11 +463,12 @@ def test_video_cue_chunks_drop_punctuation_only_windows(tmp_path, monkeypatch):
 # ── scene-cut frame sampling + duplicate suppression ────────────────────────
 
 
-def _vlm_settings(interval: int = 10, scene_threshold: float = 27.0):
+def _vlm_settings(interval: int = 10, scene_threshold: float = 27.0, max_frames: int = 8):
     from types import SimpleNamespace
 
     return SimpleNamespace(
         video_frame_interval_s=interval,
+        video_max_frames=max_frames,
         video_scene_threshold=scene_threshold,
         vlm_creds=("http://vlm.local/v1", "key", "vlm-model"),
         vlm_timeout=10.0,
@@ -503,6 +500,39 @@ def test_cap_scenes_noop_below_cap():
     assert video_parser._cap_scenes(scenes, 10) == scenes
 
 
+def test_cap_samples_evenly_downsamples_and_keeps_endpoints():
+    samples = [(i, float(i), float(i + 1)) for i in range(20)]
+    capped = video_parser._cap_samples(samples, 5)
+    assert len(capped) == 5
+    assert capped[0] == samples[0]
+    assert capped[-1] == samples[-1]
+    # cap <= 0 keeps the historical uncapped behaviour
+    assert video_parser._cap_samples(samples, 0) == samples
+
+
+def test_frame_chunks_respect_max_frames_before_vlm_calls(tmp_path, monkeypatch):
+    """Long footage must cost at most VIDEO_MAX_FRAMES captions/index slots."""
+    asset = _asset(tmp_path)
+    frames = [_fake_frame(tmp_path, f"f{i}.jpg", (10 + i, 20, 30)) for i in range(30)]
+    captions: list[str] = []
+    monkeypatch.setattr(video_parser, "get_settings", lambda: _vlm_settings(max_frames=4))
+    monkeypatch.setattr(video_parser, "detect_scenes", lambda *_a, **_k: None)
+    monkeypatch.setattr(video_parser, "extract_frames", lambda *_a, **_k: frames)
+    monkeypatch.setattr(
+        video_parser,
+        "_caption_frame",
+        lambda frame, **_k: captions.append(frame.name) or f"caption-{frame.name}",
+    )
+    probe = {"streams": [{"codec_type": "video"}], "format": {"duration": "300.0"}}
+
+    chunks = video_parser._frame_chunks(asset, probe)
+
+    assert len(chunks) == 4
+    assert captions == [f.name for f in (frames[0], frames[10], frames[19], frames[29])]
+    assert chunks[0].metadata["start"] == 0.0
+    assert chunks[-1].metadata["end"] == 300.0
+
+
 def test_frame_chunks_use_scene_windows_when_cuts_detected(tmp_path, monkeypatch):
     asset = _asset(tmp_path)
     f1 = _fake_frame(tmp_path, "scene_a.jpg", (200, 30, 30))
@@ -510,9 +540,7 @@ def test_frame_chunks_use_scene_windows_when_cuts_detected(tmp_path, monkeypatch
     calls: dict[str, int] = {"interval": 0, "at": 0}
 
     monkeypatch.setattr(video_parser, "get_settings", lambda: _vlm_settings())
-    monkeypatch.setattr(
-        video_parser, "detect_scenes", lambda *_a, **_k: [(0.0, 8.0), (8.0, 20.0)]
-    )
+    monkeypatch.setattr(video_parser, "detect_scenes", lambda *_a, **_k: [(0.0, 8.0), (8.0, 20.0)])
 
     def fake_frame_at(_src, out_dir, t, *, index=0):
         calls["at"] += 1
@@ -525,9 +553,7 @@ def test_frame_chunks_use_scene_windows_when_cuts_detected(tmp_path, monkeypatch
         raise AssertionError("interval sampling must not run when cuts exist")
 
     monkeypatch.setattr(video_parser, "extract_frames", no_interval)
-    monkeypatch.setattr(
-        video_parser, "_caption_frame", lambda frame, **k: f"caption-{frame.name}"
-    )
+    monkeypatch.setattr(video_parser, "_caption_frame", lambda frame, **k: f"caption-{frame.name}")
 
     probe = {"streams": [{"codec_type": "video"}], "format": {"duration": "20.0"}}
     chunks = video_parser._frame_chunks(asset, probe)
@@ -550,9 +576,7 @@ def test_frame_chunks_fall_back_to_interval_without_cuts(tmp_path, monkeypatch):
         lambda *_a, **_k: calls.__setitem__("at", calls["at"] + 1) or f1,
     )
     monkeypatch.setattr(video_parser, "extract_frames", lambda *_a, **_k: [f1, f2])
-    monkeypatch.setattr(
-        video_parser, "_caption_frame", lambda frame, **k: f"caption-{frame.name}"
-    )
+    monkeypatch.setattr(video_parser, "_caption_frame", lambda frame, **k: f"caption-{frame.name}")
 
     probe = {"streams": [{"codec_type": "video"}], "format": {"duration": "20.0"}}
     chunks = video_parser._frame_chunks(asset, probe)
@@ -583,9 +607,7 @@ def test_frame_chunks_dedup_near_identical_frames(tmp_path, monkeypatch):
 
     monkeypatch.setattr(video_parser, "get_settings", lambda: _vlm_settings())
     monkeypatch.setattr(video_parser, "detect_scenes", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        video_parser, "extract_frames", lambda *_a, **_k: [red_a, red_b, blue]
-    )
+    monkeypatch.setattr(video_parser, "extract_frames", lambda *_a, **_k: [red_a, red_b, blue])
 
     def caption(frame, **k):
         captions.append(frame.name)

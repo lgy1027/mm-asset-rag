@@ -162,6 +162,14 @@ class Settings(BaseSettings):
     # correct answer while sharing only one or two query bigrams, so
     # gating them only produces false rejections.
     retrieval_min_evidence_chars: int = 200
+    # Negative-result gate for image routes. Image CLIP scores are all
+    # positive by construction (cosine in ~[0.15, 0.40]), so a query with no
+    # relevant images still returns a full top-k — measured 8/8 negative
+    # image-eval cases returned false hits. When enabled, image hits must
+    # support at least this fraction of query terms in their OCR/caption
+    # text; an irrelevant query then produces an empty result. Set to 0.0
+    # to restore the "always return top-k" behaviour.
+    image_min_lexical_coverage: float = 0.2
 
     # ─── Text embedding ───────────────────────────────────────────────────
     # Text embedding is always remote OpenAI-compatible `/embeddings`.
@@ -549,6 +557,13 @@ class Settings(BaseSettings):
     video_parser: str = "ffmpeg"
     # Seconds between sampled keyframes for the VLM-caption tier.
     video_frame_interval_s: int = 10
+    # Hard cap on VLM-captioned keyframes per video, independent of duration
+    # or scene count. Without it a long video at 10 s/frame produces 60+
+    # frame chunks, which dominates the index budget on-device (50k files):
+    # interval/scene sampling is evenly downsampled to at most this many
+    # frames, keeping the first and last. Set <= 0 for the old uncapped
+    # behaviour.
+    video_max_frames: int = 8
     # PySceneDetect ContentDetector 阈值(越小越敏感,默认 27);装 [scenes] extra 后生效
     video_scene_threshold: float = 27.0
     enable_ocr: bool = False

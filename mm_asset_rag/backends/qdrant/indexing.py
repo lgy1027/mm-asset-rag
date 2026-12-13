@@ -321,6 +321,18 @@ def _searchable_text(chunk) -> str:
     return "\n\n".join(parts)
 
 
+def _path_prefixes(relative_path: str) -> list[str]:
+    """Every directory prefix of a file path, including the file itself.
+
+    ``a/b/report.pdf`` → ``["a", "a/b", "a/b/report.pdf"]``. Backends match
+    these with ``MatchAny`` so a caller can filter to a whole folder without
+    a TEXT payload index or a slow scan; directory prefixes are normalised
+    without a trailing slash.
+    """
+    parts = [p for p in str(relative_path).replace("\\", "/").split("/") if p]
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
 def _v2_payload(chunk) -> dict[str, object]:
     """Build the explicit document/version/chunk/source/policy payload."""
     return {
@@ -334,6 +346,7 @@ def _v2_payload(chunk) -> dict[str, object]:
         "source_provider": chunk.source.provider,
         "source_type": chunk.asset.source_type,
         "source_path": chunk.asset.relative_path,
+        "path_prefixes": _path_prefixes(chunk.asset.relative_path),
         "cache_id": physical_cache_id(chunk.asset.relative_path),
         "collection": chunk.access_policy.collection,
         "allowed_principals": list(chunk.access_policy.allowed_principals),
@@ -360,6 +373,7 @@ def _ensure_payload_indexes(client, collection_name: str, documents: list) -> No
         "source_id": models.PayloadSchemaType.KEYWORD,
         "source_type": models.PayloadSchemaType.KEYWORD,
         "source_path": models.PayloadSchemaType.KEYWORD,
+        "path_prefixes": models.PayloadSchemaType.KEYWORD,
         "cache_id": models.PayloadSchemaType.KEYWORD,
         "ordinal": models.PayloadSchemaType.INTEGER,
         "collection": models.PayloadSchemaType.KEYWORD,
