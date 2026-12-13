@@ -176,7 +176,7 @@ CLI, answer, and evaluation code do not depend on Qdrant helper functions.
 | `RRF_WEIGHT_BM25_ZH` | `1.0` | Per-channel RRF bias for the BM25-zh prefetch (raise to ~1.5 for Chinese-only recall) |
 | `MAX_CHUNKS_PER_PDF` | unset | Per-PDF chunk cap before text indexing |
 | `IMAGE_RELEVANCE_THRESHOLD` | `0.24` | CLIP cosine floor for image routes |
-| `IMAGE_MIN_LEXICAL_COVERAGE` | `0.2` | Minimum fraction of query terms an image's OCR/caption text must cover; `0.0` restores "always return top-k" (image-to-image exempt) |
+| `IMAGE_MIN_LEXICAL_COVERAGE` | `0.0` | Opt-in negative gate: minimum fraction of query terms an image's OCR/caption text must cover. `0.0` (default) always returns CLIP top-k; try `0.2`–`0.4` once the corpus has OCR/VLM captions (image-to-image exempt) |
 | `TEXT_TO_IMAGE_LEXICAL_FUSION` | `true` | Fuse the `TEXT_TO_IMAGE` route with a lexical/BM25 pass over image-source chunk text (OCR, VLM caption, tags). `false` restores CLIP-only behaviour |
 | `TEXT_TO_IMAGE_LEXICAL_WEIGHT` | `0.5` | RRF weight of that lexical group (CLIP keeps `1.0`); `0.0` disables it |
 
@@ -199,6 +199,24 @@ of filtered searches instead of being returned incorrectly.
 negative queries still filled every image result page in eval. The gate
 requires an image hit's OCR/caption text to cover at least that fraction of
 query terms, so an off-topic query can legitimately return zero results.
+
+It is off by default because it is only sound when images carry real text
+evidence. On a CLIP-only corpus (`mmrag ingest-image-eval` disables VLM/OCR,
+leaving just the English filename) a Chinese query covers 0% of terms, so
+enabling the gate would drop every correct image. Measured on the 48-image /
+35-query image eval (top_k 10, rewrite and rerank off):
+
+| Setting | positive hit_rate | recall@1 | recall@5 | negative empty |
+| --- | --- | --- | --- | --- |
+| `0.0` (default) | 1.000 | 0.210 | 0.963 | 0/8 |
+| `0.2` | 0.444 | 0.025 | 0.444 | 8/8 |
+
+Per group with `0.2`: `text_to_image_zh` collapses from 1.000 to 0.000 hit
+rate (14/14 dropped — the only evidence is an English filename), while
+`text_to_image_en` keeps 0.667 and `image_to_image` is unaffected (exempt).
+So the gate buys a clean negative set at the cost of most cross-lingual
+recall; enable it only on a corpus with OCR/VLM captions, and re-run
+`mmrag eval --image` to confirm what it does to your recall before keeping it.
 
 Changing `MAX_CHUNKS_PER_PDF` requires `mmrag reindex` to rebuild existing collections.
 

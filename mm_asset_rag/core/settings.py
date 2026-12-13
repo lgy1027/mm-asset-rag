@@ -164,12 +164,19 @@ class Settings(BaseSettings):
     retrieval_min_evidence_chars: int = 200
     # Negative-result gate for image routes. Image CLIP scores are all
     # positive by construction (cosine in ~[0.15, 0.40]), so a query with no
-    # relevant images still returns a full top-k — measured 8/8 negative
-    # image-eval cases returned false hits. When enabled, image hits must
-    # support at least this fraction of query terms in their OCR/caption
-    # text; an irrelevant query then produces an empty result. Set to 0.0
-    # to restore the "always return top-k" behaviour.
-    image_min_lexical_coverage: float = 0.2
+    # relevant images still returns a full top-k — eval measured 8/8 negative
+    # image cases returning false hits.
+    #
+    # OFF by default (0.0) because the gate is only sound when images carry
+    # real OCR/caption text: on a CLIP-only corpus (e.g. `mmrag
+    # ingest-image-eval`, which disables VLM/OCR) the only evidence is an
+    # English filename, so a Chinese query covers 0% of terms and enabling
+    # the gate would drop every correct image. Turn it on (0.2 to 0.4) once the
+    # corpus has OCR/VLM captions and you have re-measured recall. Measured on
+    # that CLIP-only eval: 0.2 takes positive hit_rate 1.000 -> 0.444 (zh
+    # text->image 1.000 -> 0.000) while making negatives 8/8 empty. Numbers
+    # and the per-group table live in docs/configuration.md.
+    image_min_lexical_coverage: float = 0.0
 
     # ─── Text embedding ───────────────────────────────────────────────────
     # Text embedding is always remote OpenAI-compatible `/embeddings`.
