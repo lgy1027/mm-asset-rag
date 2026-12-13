@@ -132,9 +132,7 @@ def test_parse_video_honours_settings_enable_vlm(tmp_home: Path, monkeypatch) ->
 
     def fake_parse_video(asset, *, enable_vlm=False, chunk_seconds=None):
         seen.append(enable_vlm)
-        return [
-            video_parser.ParsedChunk(text="语音内容", metadata={"document_id": "talk"})
-        ]
+        return [video_parser.ParsedChunk(text="语音内容", metadata={"document_id": "talk"})]
 
     # The registered parser binds ``parse_video`` in the parsers package
     # namespace, so patch the name where it is looked up.
@@ -152,3 +150,31 @@ def test_parse_video_honours_settings_enable_vlm(tmp_home: Path, monkeypatch) ->
 
     assert seen == [True]
     assert record.document_statuses == {"talk": "ok"}
+
+
+def test_to_chunks_stamps_created_at_for_time_scoped_search() -> None:
+    from mm_asset_rag.core.schema import ParsedChunk
+
+    record = DocumentRecord(
+        document=Document(
+            document_id="contract",
+            title="Contract",
+            source=Source(source_id="upload:contract"),
+            access_policy=AccessPolicy(collection="team", allowed_principals=()),
+        ),
+        asset=PersistedAsset(
+            content_hash="f" * 64,
+            source_type="document",
+            relative_path="documents/contract.pdf",
+        ),
+        created_at=1_700_000_000.0,
+    )
+
+    chunks = IngestWorkflow.__new__(IngestWorkflow)._to_chunks(
+        record.asset,
+        [ParsedChunk(text="body", metadata={"asset_id": "contract"})],
+        version_record=record,
+    )
+
+    assert chunks[0].metadata["created_at"] == 1_700_000_000.0
+    assert "asset_id" not in chunks[0].metadata

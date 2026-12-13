@@ -131,6 +131,16 @@ def _native_policy_filter(search_filter: SearchFilter | None) -> models.Filter:
                 key="path_prefixes", match=models.MatchAny(any=list(policy.path_prefixes))
             )
         )
+    if policy.created_after is not None or policy.created_before is not None:
+        must.append(
+            models.FieldCondition(
+                key="created_at",
+                range=models.Range(
+                    gte=policy.created_after,
+                    lte=policy.created_before,
+                ),
+            )
+        )
     public = models.Filter(
         must=[
             models.FieldCondition(key="allowed_principals", values_count=models.ValuesCount(lte=0))

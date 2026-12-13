@@ -216,6 +216,8 @@ def _run_search(request: _RouteRequest) -> list[object]:
             principal=request.principal,
             source_types=tuple(request.source_types),
             path_prefixes=tuple(request.path_prefixes),
+            created_after=request.created_after,
+            created_before=request.created_before,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

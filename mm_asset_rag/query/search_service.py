@@ -45,6 +45,8 @@ class SearchCommand:
     principal: str | None = None
     source_types: tuple[str, ...] = ()
     path_prefixes: tuple[str, ...] = ()
+    created_after: float | None = None
+    created_before: float | None = None
 
 
 class SearchInputError(ValueError):
@@ -70,6 +72,15 @@ def _matches_access_policy(hit: SearchHit, command: SearchCommand) -> bool:
             source_path == prefix or source_path.startswith(prefix + "/")
             for prefix in command.path_prefixes
         ):
+            return False
+    if command.created_after is not None or command.created_before is not None:
+        raw_created = metadata.get("created_at")
+        if not isinstance(raw_created, (int, float)) or isinstance(raw_created, bool):
+            return False
+        created_at = float(raw_created)
+        if command.created_after is not None and created_at < command.created_after:
+            return False
+        if command.created_before is not None and created_at > command.created_before:
             return False
     principals = metadata.get("allowed_principals")
     if not isinstance(principals, (list, tuple)):
@@ -186,6 +197,8 @@ def dispatch_search(
     principal: str | None = None,
     source_types: tuple[str, ...] = (),
     path_prefixes: tuple[str, ...] = (),
+    created_after: float | None = None,
+    created_before: float | None = None,
 ) -> list[SearchHit]:
     """Execute one primitive request through the typed search command boundary."""
     return get_search_service().execute(
@@ -199,6 +212,8 @@ def dispatch_search(
             principal=principal,
             source_types=source_types,
             path_prefixes=path_prefixes,
+            created_after=created_after,
+            created_before=created_before,
         )
     )
 
@@ -276,6 +291,8 @@ class SearchService:
                 principal=command.principal,
                 source_types=command.source_types,
                 path_prefixes=command.path_prefixes,
+                created_after=command.created_after,
+                created_before=command.created_before,
             ),
         )
 

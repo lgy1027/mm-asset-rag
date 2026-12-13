@@ -180,13 +180,20 @@ CLI, answer, and evaluation code do not depend on Qdrant helper functions.
 | `TEXT_TO_IMAGE_LEXICAL_FUSION` | `true` | Fuse the `TEXT_TO_IMAGE` route with a lexical/BM25 pass over image-source chunk text (OCR, VLM caption, tags). `false` restores CLIP-only behaviour |
 | `TEXT_TO_IMAGE_LEXICAL_WEIGHT` | `0.5` | RRF weight of that lexical group (CLIP keeps `1.0`); `0.0` disables it |
 
-`source_types` and `path_prefixes` are file-management filters exposed on
-`SearchCommand`, `/query`, `/chat` and `mmrag search --source-type / --path-prefix`.
-Values inside one filter are OR-ed, the two filters are AND-ed, and both are
+`source_types`, `path_prefixes` and `created_after` / `created_before` are
+file-management filters exposed on `SearchCommand`, `/query`, `/chat` and
+`mmrag search --source-type / --path-prefix / --created-after / --created-before`.
+Values inside one filter are OR-ed and the filters are AND-ed. They are
 applied natively by Qdrant before ranking and again by the service layer as
 a backstop. `path_prefixes` match directory prefixes without a trailing
-slash (`contracts/2024` matches `contracts/2024/a.pdf`) and require a
-`mmrag reindex` so existing points gain the `path_prefixes` payload field.
+slash (`contracts/2024` matches `contracts/2024/a.pdf`); the time bounds are
+inclusive epoch seconds taken from the asset's ingest timestamp
+(`created_at`, i.e. upload time or the file's mtime).
+
+Both extra payload fields (`path_prefixes`, `created_at`) require one
+`mmrag reindex`: older points lack them, and since a range or `MatchAny`
+predicate never matches a missing field, un-reindexed data simply falls out
+of filtered searches instead of being returned incorrectly.
 
 `IMAGE_MIN_LEXICAL_COVERAGE` exists because CLIP cosine is always positive:
 negative queries still filled every image result page in eval. The gate
