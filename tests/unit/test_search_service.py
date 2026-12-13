@@ -104,7 +104,19 @@ def test_execute_filters_candidates_by_created_at_window(monkeypatch) -> None:
 
 
 def test_image_negative_gate_drops_unrelated_images(monkeypatch) -> None:
-    """Off-topic queries must be able to return zero image results."""
+    """Off-topic queries must be able to return zero image results.
+
+    The gate is opt-in (default 0.0) because it is only sound when images
+    carry OCR/caption text; this test pins the enabled behaviour.
+    """
+    monkeypatch.setattr(
+        search_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            image_min_lexical_coverage=0.2,
+            retrieval_lexical_coverage_max_terms=12,
+        ),
+    )
 
     def _image(document_id: str, evidence: str) -> SearchHit:
         return SearchHit(
@@ -150,6 +162,45 @@ def test_image_negative_gate_drops_unrelated_images(monkeypatch) -> None:
         )
     )
     assert {hit.asset_id for hit in i2i} == {"brain", "panda"}  # two distinct documents
+
+
+def test_image_negative_gate_is_off_by_default(monkeypatch) -> None:
+    """Default 0.0 keeps CLIP top-k — the gate is opt-in.
+
+    On a CLIP-only corpus image evidence is just an English filename, so a
+    default-on gate would silently drop every correct hit for Chinese
+    queries (measured: zh text->image hit_rate 1.000 -> 0.000 at 0.2).
+    """
+    monkeypatch.setattr(
+        search_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            image_min_lexical_coverage=0.0,
+            retrieval_lexical_coverage_max_terms=12,
+        ),
+    )
+    hit = SearchHit(
+        route="qdrant_text_to_image",
+        score=0.31,
+        asset_id="brain",
+        title="brain",
+        source_type="image",
+        source_path="images/brain.jpg",
+        evidence="a photo of a human brain scan",
+        metadata={
+            "document_id": "brain",
+            "collection": "default",
+            "metadata": {},
+            "allowed_principals": [],
+        },
+    )
+    monkeypatch.setattr(search_service, "text_search_with_rewrite", lambda *a, **k: [hit])
+
+    hits = SearchService(backend=SimpleNamespace()).execute(
+        SearchCommand(query="强化学习", mode=SearchMode.TEXT, top_k=5)
+    )
+
+    assert [hit.asset_id for hit in hits] == ["brain"]
 
 
 def test_execute_applies_file_management_filters_to_candidates(monkeypatch) -> None:

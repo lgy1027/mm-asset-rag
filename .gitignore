@@ -97,3 +97,9 @@ graphify-out/
 
 # Local linked worktrees used for isolated development.
 .worktrees/
+
+# Scratch dirs for pytest (`TMPDIR`/`MM_ASSET_RAG_HOME` inside the repo,
+# because the test sandbox cannot write under the OS temp dir) and for
+# offline image-eval runs. Local only, never committed.
+/.tmp-tests/
+/.tmp-eval/
