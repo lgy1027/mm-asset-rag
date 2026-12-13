@@ -191,10 +191,20 @@ slash (`contracts/2024` matches `contracts/2024/a.pdf`); the time bounds are
 inclusive epoch seconds taken from the asset's ingest timestamp
 (`created_at`, i.e. upload time or the file's mtime).
 
-Both extra payload fields (`path_prefixes`, `created_at`) require one
-`mmrag reindex`: older points lack them, and since a range or `MatchAny`
-predicate never matches a missing field, un-reindexed data simply falls out
-of filtered searches instead of being returned incorrectly.
+`path_prefixes` and `created_at` are payload fields that older points lack,
+and since a `Range` / `MatchAny` predicate never matches a missing field,
+un-migrated data falls out of filtered searches instead of being returned
+incorrectly. What each one needs:
+
+- `path_prefixes` is derived from the asset path at index time, so one
+  `mmrag reindex` is enough.
+- `created_at` comes from the asset record (upload time, else the file's
+  mtime). Reindex backfills it from `asset_index.jsonl` for chunks parsed
+  before the field existed. If the asset record has no timestamp either
+  (data ingested before this feature), nothing can recover it: re-ingest
+  the file (`mmrag upload` / `mmrag index`) and then reindex. Until then a
+  time-bounded query legitimately returns nothing for that asset — an
+  empty result, never an unbounded one.
 
 `IMAGE_MIN_LEXICAL_COVERAGE` exists because CLIP cosine is always positive:
 negative queries still filled every image result page in eval. The gate

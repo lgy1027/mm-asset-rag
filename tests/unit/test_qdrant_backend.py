@@ -253,6 +253,85 @@ def test_path_prefixes_payload_lists_every_directory() -> None:
     assert qdrant_indexing._path_prefixes("") == []
 
 
+def test_reindex_backfills_created_at_from_asset_index(monkeypatch) -> None:
+    """Pre-existing chunks get a time stamp so time-scoped search can match.
+
+    ``created_at`` is stamped at parse time, so data parsed before the field
+    existed has none and a reindex cannot invent it — a range filter would
+    then match nothing at all.
+    """
+    from types import SimpleNamespace
+
+    from mm_asset_rag.core.knowledge_models import (
+        AccessPolicy,
+        Asset,
+        Chunk,
+        Document,
+        Source,
+    )
+
+    source = Source(source_id="upload:legacy")
+    policy = AccessPolicy(collection="team", allowed_principals=("alice",))
+    document = Document("legacy", "Legacy", source, policy)
+    chunk = Chunk.create(
+        document=document,
+        asset=Asset("a" * 64, "document", "documents/legacy.csv"),
+        ordinal=0,
+        text="legacy",
+        source=source,
+        access_policy=policy,
+    )
+    assert "created_at" not in qdrant_indexing._v2_payload(chunk)
+
+    monkeypatch.setattr(
+        "mm_asset_rag.ingest.asset_index.load_records",
+        lambda path=None: [
+            SimpleNamespace(
+                document=SimpleNamespace(document_id="legacy"), created_at=1_700_000_000.0
+            )
+        ],
+    )
+
+    enriched = qdrant_indexing._with_created_at([chunk])
+
+    assert qdrant_indexing._v2_payload(enriched[0])["created_at"] == 1_700_000_000.0
+    assert "created_at" not in chunk.metadata  # the source chunk is untouched
+
+
+def test_reindex_keeps_an_existing_created_at(monkeypatch) -> None:
+    """A chunk that already carries a timestamp is never overwritten."""
+    from dataclasses import replace
+
+    from mm_asset_rag.core.knowledge_models import (
+        AccessPolicy,
+        Asset,
+        Chunk,
+        Document,
+        Source,
+    )
+
+    source = Source(source_id="upload:fresh")
+    policy = AccessPolicy(collection="team", allowed_principals=("alice",))
+    document = Document("fresh", "Fresh", source, policy)
+    chunk = Chunk.create(
+        document=document,
+        asset=Asset("b" * 64, "document", "documents/fresh.csv"),
+        ordinal=0,
+        text="fresh",
+        source=source,
+        access_policy=policy,
+    )
+    stamped = replace(chunk, metadata={**chunk.metadata, "created_at": 1_600_000_000.0})
+
+    def _unexpected(*_args, **_kwargs):
+        raise AssertionError("load_records must not be consulted")
+
+    monkeypatch.setattr("mm_asset_rag.ingest.asset_index.load_records", _unexpected)
+
+    assert qdrant_indexing._with_created_at([stamped]) == [stamped]
+    assert qdrant_indexing._v2_payload(stamped)["created_at"] == 1_600_000_000.0
+
+
 def test_native_policy_filter_translates_file_management_predicates() -> None:
     flt = qdrant_search._native_policy_filter(
         SearchFilter(

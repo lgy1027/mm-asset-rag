@@ -9,6 +9,7 @@ import re
 import threading
 import uuid
 from collections import Counter, defaultdict
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -372,6 +373,44 @@ def _v2_payload(chunk) -> dict[str, object]:
     return payload
 
 
+def _with_created_at(documents: list) -> list:
+    """Fill a missing ``created_at`` from the asset index.
+
+    ``ingest_workflow`` stamps the timestamp onto chunk metadata while
+    parsing, so ``documents.jsonl`` written before that field existed carries
+    none — and a reindex cannot invent it. Time-scoped search would then
+    match nothing at all on pre-existing data (a range filter never matches a
+    missing field). The asset record keeps the value (upload time, else the
+    file's mtime), so fall back to it and leave chunks that already have one
+    untouched.
+    """
+    if not any(
+        _optional_float(document.metadata.get("created_at")) is None for document in documents
+    ):
+        return documents
+    from ...ingest.asset_index import load_records
+
+    try:
+        stamps = {
+            record.document.document_id: record.created_at
+            for record in load_records()
+            if record.created_at is not None
+        }
+    except Exception as exc:  # index missing/corrupt: keep chunks un-timestamped
+        print(f"created_at backfill skipped ({type(exc).__name__}): {exc}")
+        return documents
+    enriched: list = []
+    for document in documents:
+        stamp = stamps.get(document.document_id)
+        if stamp is None or _optional_float(document.metadata.get("created_at")) is not None:
+            enriched.append(document)
+            continue
+        enriched.append(
+            replace(document, metadata={**document.metadata, "created_at": float(stamp)})
+        )
+    return enriched
+
+
 def _payload_schema_for(value: object) -> models.PayloadSchemaType:
     if isinstance(value, bool):
         return models.PayloadSchemaType.BOOL
@@ -431,6 +470,7 @@ def build_qdrant_text_index(
     documents = read_documents()
     if not documents:
         return 0, "qdrant:text:empty"
+    documents = _with_created_at(documents)
 
     # Optional per-asset chunk cap (see ``_select_top_chunks_per_pdf``).
     # ``None`` keeps the previous behaviour of indexing every chunk.
@@ -644,7 +684,7 @@ def build_qdrant_image_index(
     except (ImageEmbeddingUnavailable, CnClipImageUnavailable) as exc:
         return 0, f"skipped: {exc}"
 
-    documents = read_documents()
+    documents = _with_created_at(read_documents())
     image_documents = [document for document in documents if document.asset.source_type == "image"]
     if not image_documents:
         return 0, "qdrant:image:empty"
