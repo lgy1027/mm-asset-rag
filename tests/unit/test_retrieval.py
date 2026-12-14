@@ -429,15 +429,11 @@ def test_filter_low_evidence_hits_caps_denominator_for_long_queries(
     unsupported long evidence."""
     from mm_asset_rag.core.settings import get_settings
 
-    monkeypatch.setattr(
-        get_settings(), "retrieval_lexical_coverage_max_terms", 12, raising=False
-    )
+    monkeypatch.setattr(get_settings(), "retrieval_lexical_coverage_max_terms", 12, raising=False)
     pad = "这是一段用于撑长证据文本的填充说明，确保文本长度超过过滤门限。"
     relevant = _make_hit("consult", "text", 0.9)
     relevant.title = "空腹力_52_第四章_（5）需要向主治医师咨询的情况"
-    relevant.evidence = (
-        "服用降血糖药物的人请务必先向主治医生咨询再开始轻松断食。" + pad * 6
-    )
+    relevant.evidence = "服用降血糖药物的人请务必先向主治医生咨询再开始轻松断食。" + pad * 6
     unrelated = _make_hit("bath", "text", 0.8)
     unrelated.title = "空腹力_59_第五章_（6）泡澡的惊人功效"
     unrelated.evidence = "泡澡的水压可以收紧腰围促进代谢。" + pad * 6
@@ -474,9 +470,7 @@ def test_merge_hits_one_chunk_per_document_per_group() -> None:
     exact-match single-chunk assets on every query. Within one group a
     document contributes exactly one term — its best rank.
     """
-    spam_chunks = [
-        _make_hit(f"spam-chunk-{i}", "text", 0.5 - i * 0.01) for i in range(5)
-    ]
+    spam_chunks = [_make_hit(f"spam-chunk-{i}", "text", 0.5 - i * 0.01) for i in range(5)]
     for chunk in spam_chunks:
         chunk.metadata["document_id"] = "spam-doc"
     relevant = _make_hit("relevant-doc-chunk", "text", 0.4)
@@ -489,3 +483,69 @@ def test_merge_hits_one_chunk_per_document_per_group() -> None:
     assert by_id["relevant-doc-chunk"].score == pytest.approx(1.0 / (RRF_K + 6))
     # And the document still appears once in the output, not five times.
     assert [hit.asset_id for hit in merged].count("spam-doc") == 1
+
+
+def test_filter_low_evidence_hits_drops_short_segments_with_zero_overlap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A short hit sharing no query term at all is off-topic, not a paraphrase.
+
+    Measured on docs100: a 164-char Docker chunk with 0% coverage was the
+    only hit returned for "怎样配置家用路由器的 Wi-Fi 7 加密?".
+    """
+    from mm_asset_rag.core.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "retrieval_min_evidence_chars", 200, raising=False)
+    short_hit = _make_hit("docker", "text", 0.9)
+    short_hit.evidence = "7、安装docker\n\n7、安装docker\n\n```txt\n1 docker run"
+
+    kept = retrieval.filter_low_evidence_hits("怎样配置家用路由器的Wi-Fi 7加密？", [short_hit])
+
+    assert kept == []
+
+
+def test_filter_low_rerank_hits_drops_text_below_raw_score_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Blended scores are min-maxed per pool; only the raw score is calibrated."""
+    from mm_asset_rag.core.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "retrieval_min_rerank_score", 0.002)
+    weak = _make_hit("weak", "qdrant_text", 0.9)
+    weak.metadata["rerank_score"] = 0.001
+    strong = _make_hit("strong", "qdrant_text", 0.8)
+    strong.metadata["rerank_score"] = 0.5
+    unscored = _make_hit("fallback", "qdrant_text", 0.7)
+    image = _make_hit("picture", "qdrant_text_to_image", 0.6, source_type="image")
+    image.metadata["rerank_score"] = 0.0001  # CLIP cosine, never gated here
+
+    kept = retrieval.filter_low_rerank_hits([weak, strong, unscored, image])
+
+    assert [hit.asset_id for hit in kept] == ["strong", "fallback", "picture"]
+
+
+def test_hybrid_search_applies_rerank_score_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reranked pool whose best raw score is near zero must come back empty."""
+    from mm_asset_rag.core.settings import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "retrieval_min_rerank_score", 0.01)
+    monkeypatch.setattr(settings, "retrieval_min_lexical_coverage", 0.0)
+
+    candidate = _make_hit("candidate", "qdrant_text", 1.0)
+    irrelevant = _make_hit("irrelevant", "qdrant_text", 1.0)
+    irrelevant.metadata["rerank_score"] = 0.0001
+    candidate.metadata["rerank_score"] = 0.6
+
+    class _FakeReranker:
+        def rerank(self, query, hits, *, top_k):
+            return [irrelevant, candidate][:top_k]
+
+    monkeypatch.setattr(retrieval, "get_default_reranker", lambda: _FakeReranker())
+    backend = _search_backend(text_hits=[candidate])
+
+    hits = retrieval.hybrid_search("quantum battery", top_k=5, backend=backend)
+
+    assert [hit.asset_id for hit in hits] == ["candidate"]

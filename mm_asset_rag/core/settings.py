@@ -147,6 +147,17 @@ class Settings(BaseSettings):
     # signals, never on final RRF or min-max normalized ranking scores.
     answer_min_rerank_score: float = 0.0
     answer_min_lexical_coverage: float = 0.2
+    # Floor on the *raw* cross-encoder score (the provider's 0..1
+    # relevance_score, stored in ``metadata["rerank_score"]``). The blended
+    # rank is min-max normalised across candidates, so even an all-irrelevant
+    # candidate pool produces a top score near 1.0 — without an absolute floor
+    # every off-topic query still returns its best of a bad pool. Measured on
+    # docs100 with bge-reranker-v2-m3, all 5 negative queries top out at
+    # <=0.0019 while the lowest judged-correct hit scores 0.0030; 0.002 drops
+    # all 5 negatives and keeps every judged hit. ``0.0`` disables the floor.
+    # Image hits (whose rerank_score carries the CLIP cosine) and hits
+    # without a rerank_score are not gated.
+    retrieval_min_rerank_score: float = 0.002
     retrieval_min_lexical_coverage: float = 0.2
     # Cap on the query-term count that the retrieval lexical-coverage
     # filter divides by. Long natural-language queries expand to many
