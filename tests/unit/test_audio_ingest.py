@@ -273,7 +273,7 @@ def test_http_asr_requires_url():
 
 
 def test_parse_audio_drops_punctuation_only_windows(tmp_path, monkeypatch):
-    """ASR noise on silent stretches yields "，，。" fragments — not retrievable."""
+    """ASR noise on silent stretches yields punctuation-only fragments — not retrievable."""
     from mm_asset_rag.ingest.assets import IngestAsset
     from mm_asset_rag.parsers import audio_parser
 

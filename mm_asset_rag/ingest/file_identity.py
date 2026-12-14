@@ -18,13 +18,32 @@ _TRAILING_SUFFIX = re.compile(r"\.[^./\\]+$")
 # derived from multi-dot or dotfile names stay stable.
 _KNOWN_ASSET_SUFFIXES = {
     # images
-    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tiff", ".svg",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp",
+    ".bmp",
+    ".tiff",
+    ".svg",
     # documents
-    ".pdf", ".doc", ".docx", ".txt", ".md",
+    ".pdf",
+    ".doc",
+    ".docx",
+    ".txt",
+    ".md",
     # audio
-    ".mp3", ".wav", ".flac", ".m4a", ".ogg",
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".m4a",
+    ".ogg",
     # video
-    ".mp4", ".mov", ".avi", ".mkv", ".webm",
+    ".mp4",
+    ".mov",
+    ".avi",
+    ".mkv",
+    ".webm",
 }
 
 

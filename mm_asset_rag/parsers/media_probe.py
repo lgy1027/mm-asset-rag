@@ -37,6 +37,7 @@ def ffmpeg_error_detail(stderr: str, *, limit: int = 300) -> str:
         return "unknown ffmpeg error"
     return lines[-1][:limit]
 
+
 def _require(tool: str) -> str:
     path = shutil.which(tool)
     if path is None:
@@ -230,7 +231,7 @@ def frames_too_similar(a: Path, b: Path, *, threshold: float = 0.99) -> bool:
     Sampling pipelines (fixed-interval or scene-cut) can emit visually
     duplicate frames — static shots, flash triggers. Captioning and
     indexing both wastes a VLM call and pollutes ranking, so callers
-    skip the later one. Pure-Python Pearson over the 3×256-bin RGB
+    skip the later one. Pure-Python Pearson over the 3x256-bin RGB
     histogram; ``True`` when correlation ≥ ``threshold``.
     """
     try:

@@ -277,8 +277,7 @@ def test_build_qdrant_text_index_probe_embeds_searchable_text_with_context(
     assert seen_texts, "no embedding calls captured"
     assert seen_texts[0] == "CTX-前缀\n\n正文内容", f"probe input: {seen_texts[0]!r}"
     assert len(seen_texts) == 1, (
-        "doc 0 should be covered by the probe alone, got extra calls: "
-        f"{seen_texts[1:]!r}"
+        f"doc 0 should be covered by the probe alone, got extra calls: {seen_texts[1:]!r}"
     )
 
 
