@@ -46,6 +46,19 @@ class QdrantBackend:
             force_recreate=force_recreate,
         )
 
+    def upsert_file_index(
+        self, *, progress_cb=None, force_recreate: bool = False
+    ) -> tuple[int, str]:
+        """Rebuild the file-level collection from the text index (no embedding)."""
+        return indexing.build_file_level_index(
+            progress_cb=progress_cb,
+            force_recreate=force_recreate,
+        )
+
+    def search_file_candidates(self, *, query, top_k, search_filter=None) -> list[str] | None:
+        """Coarse stage of the two-level index; ``None`` when unavailable."""
+        return search.qdrant_file_candidates(query, top_k=top_k, search_filter=search_filter)
+
     def delete_documents(self, document_ids: set[str]) -> dict[str, int]:
         """Delete exact document payloads from every live Qdrant collection."""
         if not document_ids:
@@ -112,9 +125,7 @@ class QdrantBackend:
         return search.text_search(query, top_k=top_k, search_filter=search_filter)
 
     def search_text_image_sources(self, *, query, top_k, search_filter=None):
-        return search.image_source_text_search(
-            query, top_k=top_k, search_filter=search_filter
-        )
+        return search.image_source_text_search(query, top_k=top_k, search_filter=search_filter)
 
     def search_text_to_image(self, *, query, top_k, search_filter=None):
         return search.text_to_image_search(query, top_k=top_k, search_filter=search_filter)

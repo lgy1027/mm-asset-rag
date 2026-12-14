@@ -306,6 +306,12 @@ class IngestService:
         if not image_only:
             _n, name = backend.upsert_text(force_recreate=True)
             results.append(f"text: {name}")
+            # Two-level index: the file-level collection is derived from the
+            # chunk vectors, so it is rebuilt right after the text index
+            # instead of becoming stale behind it. Off by default.
+            if get_settings().two_level_index:
+                _nf, file_name = backend.upsert_file_index(force_recreate=True)
+                results.append(f"file: {file_name}")
         if not text_only:
             _ni, ni_name = backend.upsert_image(force_recreate=True)
             results.append(f"image: {ni_name}")

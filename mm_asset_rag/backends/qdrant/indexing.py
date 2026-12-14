@@ -39,8 +39,12 @@ from .collections import (
     DENSE_VECTOR_NAME,
     EMBED_COLBERT_VECTOR_NAME,
     EMBED_SPARSE_VECTOR_NAME,
+    FILE_COLLECTION_SUFFIX,
     SPARSE_VECTOR_NAME,
+    TEXT_COLLECTION_BASE,
     _create_collection,
+    _existing_collections_for,
+    file_collection,
     image_collection,
     text_collection,
 )
@@ -667,6 +671,151 @@ def build_qdrant_text_index(
             progress_cb(offset + len(batch), len(documents), f"indexed {inserted}")
 
     return inserted, f"qdrant:{collection_name}:inserted={inserted}:skipped={skipped}"
+
+
+def _point_dense_vector(point) -> list[float]:
+    vector = getattr(point, "vector", None)
+    if isinstance(vector, dict):
+        vector = vector.get(DENSE_VECTOR_NAME)
+    if not vector:
+        return []
+    return [float(value) for value in vector]
+
+
+def _unit(vector: list[float]) -> list[float]:
+    norm = math.sqrt(sum(value * value for value in vector))
+    return [value / norm for value in vector] if norm else vector
+
+
+def _resolve_text_index(client) -> str | None:
+    """Find the text collection to aggregate, cold-start safe.
+
+    ``text_collection()`` only knows the dim-suffixed name after a query or
+    an index build has resolved it, so a cold process would otherwise look
+    for the bare base name and find nothing. Fall back to the single
+    existing ``<base>_<dim>d`` collection; ambiguous layouts (several
+    embedding dims left behind) are reported instead of guessed.
+    """
+    name = text_collection()
+    if client.collection_exists(name):
+        return name
+    candidates = [
+        candidate
+        for candidate in _existing_collections_for(client, TEXT_COLLECTION_BASE)
+        if not candidate.startswith(f"{TEXT_COLLECTION_BASE}{FILE_COLLECTION_SUFFIX}")
+    ]
+    if len(candidates) == 1:
+        return candidates[0]
+    if candidates:
+        print(
+            f"[files] ambiguous text collections {sorted(candidates)}; "
+            "set QDRANT_ACTIVE_TEXT_COLLECTION to build the file index"
+        )
+    return None
+
+
+def build_file_level_index(
+    *,
+    force_recreate: bool = False,
+    progress_cb=None,
+) -> tuple[int, str]:
+    """Aggregate the text index into one mean-pooled vector per document.
+
+    Coarse stage of the two-level index: 50k files cost 50k vectors instead
+    of millions of chunk vectors, which is what makes the index fit the
+    on-device memory budget. Reads the *already indexed* chunk vectors, so a
+    rebuild needs no embedding calls (unlike ``build_qdrant_text_index``).
+
+    The pooled vector is the mean of a document's chunk vectors, L2
+    normalised so it behaves like a single chunk vector under cosine.
+    Payload copies the policy fields plus ``chunk_count`` and a short
+    representative text (title + lowest-ordinal chunk) for debugging.
+    """
+    client = get_qdrant_client()
+    source = _resolve_text_index(client)
+    if source is None:
+        return 0, "qdrant:files:no-text-index"
+
+    sums: dict[tuple[str, str], list[float]] = {}
+    counts: dict[tuple[str, str], int] = {}
+    payloads: dict[tuple[str, str], dict] = {}
+    texts: dict[tuple[str, str], str] = {}
+    ordinals: dict[tuple[str, str], int] = {}
+    offset = None
+    while True:
+        points, offset = client.scroll(
+            collection_name=source,
+            limit=512,
+            offset=offset,
+            with_payload=True,
+            with_vectors=[DENSE_VECTOR_NAME],
+        )
+        for point in points:
+            payload = dict(point.payload or {})
+            document_id = str(payload.get("document_id") or "")
+            vector = _point_dense_vector(point)
+            if not document_id or not vector:
+                continue
+            key = (str(payload.get("collection") or ""), document_id)
+            if key in sums:
+                accumulated = sums[key]
+                for index, value in enumerate(vector):
+                    accumulated[index] += value
+                counts[key] += 1
+            else:
+                sums[key] = list(vector)
+                counts[key] = 1
+                payloads[key] = payload
+                texts[key] = f"{payload.get('title') or ''}\n{payload.get('text') or ''}".strip()
+                ordinals[key] = int(payload.get("ordinal") or 0)
+                continue
+            # Keep the lowest-ordinal chunk as the representative snippet.
+            ordinal = int(payload.get("ordinal") or 0)
+            if ordinal < ordinals[key]:
+                ordinals[key] = ordinal
+                texts[key] = f"{payload.get('title') or ''}\n{payload.get('text') or ''}".strip()
+        if offset is None:
+            break
+
+    if not sums:
+        return 0, "qdrant:files:empty"
+    dim = len(next(iter(sums.values())))
+    name = file_collection(dim)
+    _create_collection(client, name, vector_size=dim, sparse=True, recreate=force_recreate)
+
+    fields = (
+        "collection",
+        "document_id",
+        "allowed_principals",
+        "metadata",
+        "source_type",
+        "source_path",
+        "path_prefixes",
+        "created_at",
+    )
+    points_out: list[models.PointStruct] = []
+    for key, accumulated in sums.items():
+        count = counts[key]
+        expected = payloads[key]
+        payload = {
+            field: expected.get(field) for field in fields if expected.get(field) is not None
+        }
+        payload["document_id"] = key[1]
+        payload["chunk_count"] = count
+        payload.setdefault("title", str(expected.get("title") or ""))
+        payload["text"] = texts[key][:2000]
+        points_out.append(
+            models.PointStruct(
+                id=stable_point_id(f"file:{key[0]}:{key[1]}"),
+                vector={DENSE_VECTOR_NAME: _unit([value / count for value in accumulated])},
+                payload=payload,
+            )
+        )
+
+    client.upsert(collection_name=name, points=points_out, wait=True)
+    if progress_cb:
+        progress_cb(len(points_out), len(points_out), "file index")
+    return len(points_out), f"qdrant:{name}:documents={len(points_out)}"
 
 
 def build_qdrant_image_index(

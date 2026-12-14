@@ -178,6 +178,8 @@ CLI, answer, and evaluation code do not depend on Qdrant helper functions.
 | `IMAGE_RELEVANCE_THRESHOLD` | `0.24` | CLIP cosine floor for image routes |
 | `IMAGE_MIN_LEXICAL_COVERAGE` | `0.0` | Opt-in negative gate: minimum fraction of query terms an image's OCR/caption text must cover. `0.0` (default) always returns CLIP top-k; try `0.2`–`0.4` once the corpus has OCR/VLM captions (image-to-image exempt) |
 | `IMAGE_GATE_MIN_EVIDENCE_CHARS` | `4` | Letters/CJK characters of caption+OCR text an image needs before the gate above applies; thinner evidence is exempt. Digits don't count, so stray OCR noise is not evidence |
+| `TWO_LEVEL_INDEX` | `false` | Coarse-to-fine retrieval: a file-level collection picks candidate files, then the chunk search runs only inside them. Requires `mmrag reindex` with the flag on |
+| `TWO_LEVEL_CANDIDATE_FILES` | `200` | Candidate files the coarse stage keeps for the fine stage |
 | `TEXT_TO_IMAGE_LEXICAL_FUSION` | `true` | Fuse the `TEXT_TO_IMAGE` route with a lexical/BM25 pass over image-source chunk text (OCR, VLM caption, tags). `false` restores CLIP-only behaviour |
 | `TEXT_TO_IMAGE_LEXICAL_WEIGHT` | `0.5` | RRF weight of that lexical group (CLIP keeps `1.0`); `0.0` disables it |
 
@@ -205,6 +207,32 @@ incorrectly. What each one needs:
   the file (`mmrag upload` / `mmrag index`) and then reindex. Until then a
   time-bounded query legitimately returns nothing for that asset — an
   empty result, never an unbounded one.
+
+`TWO_LEVEL_INDEX` trades a small amount of recall headroom for an index that
+fits on-device memory at ~50k files. With it on, `mmrag reindex` also builds
+`<text_collection>_files_<dim>d`: one point per document holding the
+mean-pooled (L2-normalised) vector of all its chunks — 50k vectors instead of
+millions — and each query first picks `TWO_LEVEL_CANDIDATE_FILES` documents,
+then runs the normal chunk search with a `document_id` filter.
+
+Measured on the 214-document / 11,695-chunk corpus, docs100 (25 positive,
+5 negative, top_k 5):
+
+| Setting | hit_rate | recall@1 | recall@5 | MRR | negative empty |
+| --- | --- | --- | --- | --- | --- |
+| off (single level) | 0.840 | 0.780 | 0.820 | 0.840 | 2/5 |
+| on, 200 candidates | 0.840 | 0.780 | 0.800 | 0.840 | 2/5 |
+| on, 20 candidates | 0.840 | 0.780 | 0.800 | 0.840 | 3/5 |
+
+Recall is unchanged even when the coarse stage keeps 20 of 214 files (~9%),
+which is what the design needs: the fine stage decides, the coarse stage only
+has to avoid dropping the right file. Latency at this size gets *worse*
+(+43%, 11.6s → 16.6s for 10 queries) because the corpus already fits memory
+and the query is embedded twice (once for the coarse stage, once for the fine
+stage); the win is the memory ceiling, not speed. Rebuild the file index with
+`TWO_LEVEL_INDEX=true mmrag reindex` after changing the text index — it is
+derived data and is read from the existing chunk vectors, so a rebuild makes
+no embedding calls.
 
 `IMAGE_MIN_LEXICAL_COVERAGE` exists because CLIP cosine is always positive:
 negative queries still filled every image result page in eval. The gate

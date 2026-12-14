@@ -30,6 +30,7 @@ from .collections import (
     EMBED_COLBERT_VECTOR_NAME,
     EMBED_SPARSE_VECTOR_NAME,
     SPARSE_VECTOR_NAME,
+    file_collection,
     image_collection,
     text_collection,
 )
@@ -139,6 +140,14 @@ def _native_policy_filter(search_filter: SearchFilter | None) -> models.Filter:
                     gte=policy.created_after,
                     lte=policy.created_before,
                 ),
+            )
+        )
+    # Two-level stage 2: keep only the candidate files picked by the
+    # file-level index. Empty means "no constraint".
+    if policy.document_ids:
+        must.append(
+            models.FieldCondition(
+                key="document_id", match=models.MatchAny(any=list(policy.document_ids))
             )
         )
     public = models.Filter(
@@ -631,10 +640,56 @@ def _payload_to_hit(route: str, score: float, payload: dict[str, object]) -> Sea
     )
 
 
+def qdrant_file_candidates(
+    query: str,
+    *,
+    top_k: int,
+    search_filter: SearchFilter | None = None,
+) -> list[str] | None:
+    """Coarse stage of the two-level index: candidate document ids.
+
+    Queries the file-level collection (one mean-pooled vector per document)
+    and returns the matching document ids in score order. ``None`` means the
+    file-level index is not available — the service then falls back to
+    single-level retrieval rather than returning an empty page, so enabling
+    ``TWO_LEVEL_INDEX`` before building the index degrades instead of
+    breaking search.
+    """
+    embedder = get_default_text_embedder()
+    vector = embedder.embed(query)
+    if not vector:
+        return None
+    client = get_qdrant_client()
+    name = file_collection(len(vector))
+    if not client.collection_exists(name):
+        log.debug("file-level collection %s missing: single-level fallback", name)
+        return None
+    try:
+        points = client.query_points(
+            collection_name=name,
+            query=vector,
+            using=DENSE_VECTOR_NAME,
+            query_filter=_native_policy_filter(search_filter),
+            limit=top_k,
+            with_payload=["document_id"],
+        ).points
+    except (ValueError, UnexpectedResponse) as exc:
+        if not _is_collection_missing(exc):
+            raise
+        return None
+    ids = [
+        str(point.payload.get("document_id"))
+        for point in points
+        if point.payload and point.payload.get("document_id")
+    ]
+    return ids
+
+
 hybrid_text_query = _hybrid_text_query
 text_search = qdrant_text_search
 image_source_text_search = qdrant_image_source_text_search
 text_to_image_search = qdrant_text_to_image_search
 image_to_image_search = qdrant_image_to_image_search
+file_candidates = qdrant_file_candidates
 point_to_hit = _point_to_hit
 payload_to_hit = _payload_to_hit
