@@ -137,6 +137,10 @@ class SearchFilter:
     # time-scoped search needs a reindex once.
     created_after: float | None = None
     created_before: float | None = None
+    # Coarse-to-fine stage 2: restrict the chunk search to these document
+    # ids (the candidate files picked by the file-level index). Empty means
+    # "no constraint", so single-level deployments are unaffected.
+    document_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.collection:
@@ -165,6 +169,18 @@ class SearchBackend(Protocol):
     def search_image(
         self, *, image_path: Path, top_k: int, search_filter: SearchFilter | None = None
     ) -> list[object]: ...
+
+    def search_file_candidates(
+        self, *, query: str, top_k: int, search_filter: SearchFilter | None = None
+    ) -> list[str] | None:
+        """Coarse stage of the two-level index: candidate document ids.
+
+        Optional capability. ``None`` means "no file-level index available";
+        the service then runs single-level retrieval instead of returning an
+        empty page, so a backend without this method (or a deployment that
+        never built the file index) keeps working unchanged.
+        """
+        ...
 
 
 @runtime_checkable

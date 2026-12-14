@@ -187,6 +187,22 @@ class Settings(BaseSettings):
     # real caption ("大熊猫 黑白 动物" = 7) gated and drops the noise.
     image_gate_min_evidence_chars: int = 4
 
+    # ─── Two-level index (large corpora) ─────────────────────────────────
+    # At ~50k files a full chunk-level index no longer fits the memory
+    # budget, so retrieval can run coarse-to-fine: one mean-pooled vector
+    # per *file* picks candidate documents, and the chunk search then runs
+    # inside those candidates only (``document_id`` payload filter).
+    #
+    # OFF by default: it needs a file-level collection built by
+    # ``mmrag reindex`` and falls back to single-level retrieval (with a
+    # logged warning) when that collection is missing, so enabling it
+    # before building is harmless but pointless.
+    two_level_index: bool = False
+    # How many candidate files the coarse stage keeps. 200 covers every
+    # multi-chunk file in the bundled corpora while staying far below the
+    # 50k file count the two-level layout exists for.
+    two_level_candidate_files: int = 200
+
     # ─── Text embedding ───────────────────────────────────────────────────
     # Text embedding is always remote OpenAI-compatible `/embeddings`.
     embedding_api_key: str | None = None

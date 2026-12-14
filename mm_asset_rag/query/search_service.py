@@ -295,6 +295,34 @@ def _image_source_lexical_hits(
         return []
 
 
+def _coarse_candidates(
+    backend: SearchBackend, command: SearchCommand, policy: SearchFilter
+) -> tuple[str, ...] | None:
+    """Stage 1 of the two-level index: candidate document ids.
+
+    ``None`` means "no file-level stage" — the backend has no such
+    capability, the collection was never built, or the lookup failed. The
+    caller then keeps single-level retrieval, so a missing file index
+    degrades instead of emptying every result page.
+    """
+    search = getattr(backend, "search_file_candidates", None)
+    if search is None:
+        return None
+    settings = get_settings()
+    try:
+        found = search(
+            query=command.query,
+            top_k=int(getattr(settings, "two_level_candidate_files", 200)),
+            search_filter=policy,
+        )
+    except Exception as exc:  # coarse stage is an optimisation, never fatal
+        log.warning("two-level coarse stage unavailable (%s): %s", type(exc).__name__, exc)
+        return None
+    if found is None:
+        return None
+    return tuple(str(document_id) for document_id in found if document_id)
+
+
 class SearchService:
     """Execute typed retrieval commands through the active search backend."""
 
@@ -335,20 +363,31 @@ class SearchService:
             if mode in {SearchMode.IMAGE_TO_IMAGE, SearchMode.HYBRID}
             else None
         )
-        native_backend = _PolicyFilteredBackend(
-            self._backend,
-            SearchFilter(
-                collection=command.collection or "default",
-                metadata=command.metadata_filter or {},
-                principal=command.principal,
-                source_types=command.source_types,
-                path_prefixes=command.path_prefixes,
-                created_after=command.created_after,
-                created_before=command.created_before,
-            ),
+        policy = SearchFilter(
+            collection=command.collection or "default",
+            metadata=command.metadata_filter or {},
+            principal=command.principal,
+            source_types=command.source_types,
+            path_prefixes=command.path_prefixes,
+            created_after=command.created_after,
+            created_before=command.created_before,
         )
+        # Two-level index: pick candidate files first, then run the chunk
+        # search inside them. ``None`` means the file-level stage is not
+        # available (flag off, or the collection was never built) and the
+        # request runs single-level exactly as before.
+        candidate_ids: tuple[str, ...] | None = None
+        two_level = bool(getattr(get_settings(), "two_level_index", False))
+        if two_level and mode in {SearchMode.TEXT, SearchMode.HYBRID}:
+            candidate_ids = _coarse_candidates(self._backend, command, policy)
+            if candidate_ids is not None:
+                policy = replace(policy, document_ids=candidate_ids)
+        native_backend = _PolicyFilteredBackend(self._backend, policy)
 
         def finish(candidates: list[SearchHit]) -> list[SearchHit]:
+            if candidate_ids is not None:
+                allowed = set(candidate_ids)
+                candidates = [hit for hit in candidates if hit.asset_id in allowed]
             hits = _apply_knowledge_policy(candidates, command)
             reason = (
                 "" if hits else ("no_candidates" if not candidates else "access_policy_filtered")
@@ -381,6 +420,11 @@ class SearchService:
                 reason or "none",
             )
             return hits
+
+        # The coarse stage ran and matched no file at all: the answer is an
+        # empty page, and running the chunk search would be wasted work.
+        if candidate_ids == ():
+            return finish([])
 
         if mode is SearchMode.TEXT:
             hits = text_search_with_rewrite(

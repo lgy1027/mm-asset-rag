@@ -247,6 +247,120 @@ def test_native_policy_filter_is_applied_to_text_and_image_routes(
         assert native_filter.should is not None
 
 
+def test_native_policy_filter_matches_document_ids() -> None:
+    """Two-level stage 2 restricts the chunk search to candidate files."""
+    native_filter = qdrant_search._native_policy_filter(
+        SearchFilter(collection="docs", document_ids=("a", "b"))
+    )
+
+    document_conditions = [
+        condition
+        for condition in native_filter.must
+        if getattr(condition, "key", None) == "document_id"
+    ]
+    assert len(document_conditions) == 1
+    assert document_conditions[0].match.any == ["a", "b"]
+
+    # Empty means "no constraint": single-level deployments add no clause.
+    plain = qdrant_search._native_policy_filter(SearchFilter(collection="docs"))
+    assert not [
+        condition for condition in plain.must if getattr(condition, "key", None) == "document_id"
+    ]
+
+
+def test_build_file_level_index_pools_chunk_vectors(fake_qdrant_client) -> None:
+    """One point per document, holding the L2-normalised mean chunk vector."""
+    from types import SimpleNamespace
+
+    qdrant_client.reset_qdrant_client_cache()
+    fake_qdrant_client.collection_exists.return_value = True
+    fake_qdrant_client.scroll.side_effect = [
+        (
+            [
+                SimpleNamespace(
+                    id="p1",
+                    vector={"dense": [1.0, 0.0]},
+                    payload={
+                        "document_id": "doc-a",
+                        "collection": "docs",
+                        "allowed_principals": ["alice"],
+                        "source_type": "document",
+                        "source_path": "documents/a.csv",
+                        "path_prefixes": ["documents", "documents/a.csv"],
+                        "title": "A",
+                        "text": "chunk zero",
+                        "ordinal": 0,
+                    },
+                ),
+                SimpleNamespace(
+                    id="p2",
+                    vector={"dense": [0.0, 2.0]},
+                    payload={
+                        "document_id": "doc-a",
+                        "collection": "docs",
+                        "ordinal": 1,
+                        "text": "chunk one",
+                    },
+                ),
+            ],
+            None,
+        )
+    ]
+
+    inserted, name = qdrant_indexing.build_file_level_index(force_recreate=True)
+
+    assert inserted == 1
+    assert name.endswith("documents=1")
+    points = fake_qdrant_client.upsert.call_args.kwargs["points"]
+    assert len(points) == 1
+    vector = points[0].vector["dense"]
+    # mean([1,0], [0,2]) = [0.5, 1.0]; normalised by sqrt(1.25)
+    assert vector == pytest.approx([0.4472135954999579, 0.8944271909999159])
+    payload = points[0].payload
+    assert payload["document_id"] == "doc-a"
+    assert payload["chunk_count"] == 2
+    assert payload["allowed_principals"] == ["alice"]
+    assert payload["text"].startswith("A")
+    assert "chunk zero" in payload["text"]
+
+
+def test_build_file_level_index_degrades_without_a_text_index(fake_qdrant_client) -> None:
+    qdrant_client.reset_qdrant_client_cache()
+    fake_qdrant_client.collection_exists.return_value = False
+
+    assert qdrant_indexing.build_file_level_index() == (0, "qdrant:files:no-text-index")
+
+
+def test_file_candidates_returns_none_without_a_file_collection(
+    fake_qdrant_client, monkeypatch
+) -> None:
+    qdrant_client.reset_qdrant_client_cache()
+    """A missing file index must fall back, not return an empty candidate set."""
+    fake_qdrant_client.collection_exists.return_value = False
+    monkeypatch.setattr(
+        qdrant_search, "get_default_text_embedder", lambda: MagicMock(embed=lambda _q: [0.1, 0.2])
+    )
+
+    assert qdrant_search.qdrant_file_candidates("needle", top_k=5) is None
+
+
+def test_file_candidates_returns_document_ids(fake_qdrant_client, monkeypatch) -> None:
+    qdrant_client.reset_qdrant_client_cache()
+    fake_qdrant_client.collection_exists.return_value = True
+    fake_qdrant_client.query_points.return_value = MagicMock(
+        points=[
+            MagicMock(payload={"document_id": "doc-a"}),
+            MagicMock(payload={"document_id": "doc-b"}),
+        ]
+    )
+    monkeypatch.setattr(
+        qdrant_search, "get_default_text_embedder", lambda: MagicMock(embed=lambda _q: [0.1, 0.2])
+    )
+
+    assert qdrant_search.qdrant_file_candidates("needle", top_k=2) == ["doc-a", "doc-b"]
+    assert fake_qdrant_client.query_points.call_args.kwargs["using"] == "dense"
+
+
 def test_path_prefixes_payload_lists_every_directory() -> None:
     assert qdrant_indexing._path_prefixes("a/b/report.pdf") == ["a", "a/b", "a/b/report.pdf"]
     assert qdrant_indexing._path_prefixes("report.pdf") == ["report.pdf"]

@@ -713,3 +713,140 @@ def test_execute_passes_policy_filter_to_every_native_route(monkeypatch) -> None
         ("text-to-image", expected),
         ("image-to-image", expected),
     ]
+
+
+def _two_level_settings(**overrides):
+    base = dict(
+        two_level_index=True,
+        two_level_candidate_files=200,
+        image_min_lexical_coverage=0.0,
+        image_gate_min_evidence_chars=4,
+        retrieval_lexical_coverage_max_terms=12,
+    )
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+def _text_hit(document_id: str) -> SearchHit:
+    return SearchHit(
+        route="qdrant_text",
+        score=0.9,
+        asset_id=document_id,
+        title=document_id,
+        source_type="document",
+        source_path=f"documents/{document_id}.csv",
+        evidence="body",
+        metadata={
+            "document_id": document_id,
+            "collection": "docs",
+            "metadata": {},
+            "allowed_principals": ["alice"],
+        },
+    )
+
+
+def _patch_text_route(monkeypatch) -> None:
+    monkeypatch.setattr(
+        search_service,
+        "text_search_with_rewrite",
+        lambda query, *, top_k, min_score, backend: backend.search_text(query=query, top_k=top_k),
+    )
+
+
+def test_two_level_index_restricts_chunk_search_to_candidate_files(monkeypatch) -> None:
+    """Stage 2 must only see the files the coarse stage picked."""
+    seen: dict = {}
+
+    def _search_text(*, query, top_k, search_filter):
+        seen["filter"] = search_filter
+        return [_text_hit("doc-a"), _text_hit("doc-b")]
+
+    backend = SimpleNamespace(
+        name="stub",
+        search_file_candidates=lambda *, query, top_k, search_filter: ["doc-a"],
+        search_text=_search_text,
+    )
+    monkeypatch.setattr(search_service, "get_settings", lambda: _two_level_settings())
+    _patch_text_route(monkeypatch)
+
+    hits = SearchService(backend=backend).execute(
+        SearchCommand(
+            query="needle", mode=SearchMode.TEXT, top_k=5, collection="docs", principal="alice"
+        )
+    )
+
+    assert [hit.asset_id for hit in hits] == ["doc-a"]
+    assert seen["filter"].document_ids == ("doc-a",)
+
+
+def test_two_level_index_falls_back_when_no_file_index(monkeypatch) -> None:
+    """A missing file-level collection keeps single-level retrieval intact."""
+    seen: dict = {}
+
+    def _search_text(*, query, top_k, search_filter):
+        seen["filter"] = search_filter
+        return [_text_hit("doc-a"), _text_hit("doc-b")]
+
+    backend = SimpleNamespace(
+        name="stub",
+        search_file_candidates=lambda *, query, top_k, search_filter: None,
+        search_text=_search_text,
+    )
+    monkeypatch.setattr(search_service, "get_settings", lambda: _two_level_settings())
+    _patch_text_route(monkeypatch)
+
+    hits = SearchService(backend=backend).execute(
+        SearchCommand(
+            query="needle", mode=SearchMode.TEXT, top_k=5, collection="docs", principal="alice"
+        )
+    )
+
+    assert {hit.asset_id for hit in hits} == {"doc-a", "doc-b"}
+    assert seen["filter"].document_ids == ()
+
+
+def test_two_level_index_skips_the_chunk_search_without_candidates(monkeypatch) -> None:
+    calls: list[str] = []
+    backend = SimpleNamespace(
+        name="stub",
+        search_file_candidates=lambda *, query, top_k, search_filter: [],
+        search_text=lambda **kwargs: calls.append("search"),
+    )
+    monkeypatch.setattr(search_service, "get_settings", lambda: _two_level_settings())
+    _patch_text_route(monkeypatch)
+
+    hits = SearchService(backend=backend).execute(
+        SearchCommand(
+            query="needle", mode=SearchMode.TEXT, top_k=5, collection="docs", principal="alice"
+        )
+    )
+
+    assert hits == []
+    assert calls == []
+
+
+def test_two_level_index_is_ignored_when_disabled(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def _search_file_candidates(**kwargs):
+        calls.append("coarse")
+        return ["doc-a"]
+
+    backend = SimpleNamespace(
+        name="stub",
+        search_file_candidates=_search_file_candidates,
+        search_text=lambda *, query, top_k, search_filter: [_text_hit("doc-b")],
+    )
+    monkeypatch.setattr(
+        search_service, "get_settings", lambda: _two_level_settings(two_level_index=False)
+    )
+    _patch_text_route(monkeypatch)
+
+    hits = SearchService(backend=backend).execute(
+        SearchCommand(
+            query="needle", mode=SearchMode.TEXT, top_k=5, collection="docs", principal="alice"
+        )
+    )
+
+    assert calls == []
+    assert [hit.asset_id for hit in hits] == ["doc-b"]

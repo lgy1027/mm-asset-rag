@@ -14,9 +14,11 @@ DENSE_VECTOR_NAME = "dense"
 SPARSE_VECTOR_NAME = "bm25"
 EMBED_SPARSE_VECTOR_NAME = "embed_sparse"
 EMBED_COLBERT_VECTOR_NAME = "embed_colbert"
+FILE_COLLECTION_SUFFIX = "_files"
 
 _ACTIVE_TEXT_COLLECTION: str | None = None
 _ACTIVE_IMAGE_COLLECTION: str | None = None
+_ACTIVE_FILE_COLLECTION: str | None = None
 
 
 def text_collection(vector_size: int | None = None) -> str:
@@ -52,6 +54,20 @@ def image_collection(vector_size: int | None = None) -> str:
         return get_settings().qdrant_active_image_collection or IMAGE_COLLECTION_BASE
     name = f"{IMAGE_COLLECTION_BASE}_{vector_size}d"
     _ACTIVE_IMAGE_COLLECTION = name
+    return name
+
+
+def file_collection(vector_size: int) -> str:
+    """Name of the file-level collection used by the two-level index.
+
+    One point per document, holding the mean-pooled dense vector of its
+    chunks. Derived from the text base name so a text-collection switch
+    (``QDRANT_TEXT_COLLECTION``) carries over, and suffixed with the
+    embedding dim like the other collections.
+    """
+    global _ACTIVE_FILE_COLLECTION
+    name = f"{TEXT_COLLECTION_BASE}{FILE_COLLECTION_SUFFIX}_{vector_size}d"
+    _ACTIVE_FILE_COLLECTION = name
     return name
 
 
