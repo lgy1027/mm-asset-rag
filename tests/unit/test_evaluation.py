@@ -252,3 +252,43 @@ def test_run_eval_scores_user_named_groups(tmp_path: Path) -> None:
     by_id = {r.query_id: r for r in results}
     assert by_id["k1"].group == "口播音频" and by_id["k1"].hit
     assert by_id["j1"].group == "健康养生" and not by_id["j1"].hit
+
+
+def test_run_eval_warns_when_qrels_documents_are_outside_the_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """A judged document in another collection can never be retrieved.
+
+    Left silent, it looks like a retrieval miss (docs100 read 0.84 hit_rate
+    only because 4 qrels documents lived in eval-docs100-fast).
+    """
+    from types import SimpleNamespace
+
+    from mm_asset_rag.core.knowledge_models import AccessPolicy
+
+    path = _write_cases(
+        tmp_path / "cases.json", qrels={"q1": {"doc-visible": 1}, "q2": {"doc-other": 1}}
+    )
+    records = [
+        SimpleNamespace(
+            document=SimpleNamespace(document_id="doc-visible"),
+            access_policy=AccessPolicy(collection="team", allowed_principals=("alice",)),
+        ),
+        SimpleNamespace(
+            document=SimpleNamespace(document_id="doc-other"),
+            access_policy=AccessPolicy(collection="other", allowed_principals=("alice",)),
+        ),
+    ]
+    monkeypatch.setattr("mm_asset_rag.ingest.asset_index.load_records", lambda path=None: records)
+
+    run_eval(
+        cases_path=path,
+        collection="team",
+        principal="alice",
+        search_fn=lambda _command: [],
+    )
+
+    err = capsys.readouterr().err
+    assert "[eval] warning" in err
+    assert "q2" in err
+    assert "q1" not in err

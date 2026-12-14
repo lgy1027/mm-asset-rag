@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -45,6 +46,58 @@ class EvalResult:
     group: str
 
 
+def _warn_unreachable_qrels(
+    groups: dict[str, list[dict]],
+    *,
+    collection: str,
+    principal: str,
+    metadata_filter: dict[str, object] | None,
+) -> None:
+    """Flag positive queries whose judged documents cannot be retrieved.
+
+    A qrels document that lives in another collection (or is hidden by the
+    principal/metadata filter) is invisible to the searched collection, so
+    the query is scored as a miss no matter how good retrieval is. That
+    silently deflates every metric — it looked like a 16% recall gap on the
+    docs100 set until the qrels turned out to span two collections. The
+    check is best-effort: an empty or unreadable asset index (unit tests,
+    a fresh home) is skipped rather than failing the run.
+    """
+    try:
+        from ..ingest.asset_index import load_records
+
+        records = load_records()
+    except Exception:
+        return
+    if not records:
+        return
+    visible = {
+        record.document.document_id
+        for record in records
+        if record.access_policy.collection == collection
+        and (principal is None or record.access_policy.allows(principal))
+        and all(
+            record.access_policy.metadata.get(key) == value
+            for key, value in (metadata_filter or {}).items()
+        )
+    }
+    unreachable: list[str] = []
+    for cases in groups.values():
+        for case in cases:
+            qrels = case.get("qrels") or {}
+            if not qrels:
+                continue
+            if any(document_id not in visible for document_id in qrels):
+                unreachable.append(str(case.get("query_id", "?")))
+    if unreachable:
+        print(
+            f"[eval] warning: {len(unreachable)} positive case(s) have qrels documents "
+            f"that are not visible in collection {collection!r} for principal {principal!r} "
+            f"— they can never be retrieved and count as misses: {', '.join(unreachable)}",
+            file=sys.stderr,
+        )
+
+
 def run_eval(
     top_k: int = 5,
     *,
@@ -57,6 +110,9 @@ def run_eval(
     """Run all v1 text retrieval cases using exact document qrels."""
     search = search_fn or get_search_service().execute
     groups = load_cases(cases_path)
+    _warn_unreachable_qrels(
+        groups, collection=collection, principal=principal, metadata_filter=metadata_filter
+    )
     results: list[EvalResult] = []
     # Iterate the groups present in the cases file rather than a fixed
     # menu — user-supplied case files name their own groups, and a group
@@ -117,7 +173,9 @@ def _metric_rows(results: list[EvalResult]) -> list[dict[str, object]]:
     ]
 
 
-def write_eval_report(results: list[EvalResult], path=None, *, collection: str | None = None) -> None:
+def write_eval_report(
+    results: list[EvalResult], path=None, *, collection: str | None = None
+) -> None:
     """Write qrels, exact document results, and required retrieval metrics."""
     target = path or get_eval_report(collection)
     by_group: dict[str, list[EvalResult]] = {"all": list(results)}
