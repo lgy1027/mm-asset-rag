@@ -154,7 +154,7 @@ def _extract_usage(response: requests.Response) -> dict[str, int] | None:
     return out or None
 
 
-def completion_message_content(response: "requests.Response") -> str:
+def completion_message_content(response: requests.Response) -> str:
     """Assistant text from a non-streaming chat-completion response.
 
     OpenAI-compatible body: ``choices[0].message.content``. Reasoning
