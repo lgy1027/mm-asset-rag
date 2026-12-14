@@ -89,8 +89,13 @@ def _require_str_list(payload: dict[str, Any], field: str, *, context: str) -> t
     return tuple(value)
 
 
-def load_image_eval_manifest(path: str | Path) -> ImageEvalManifest:
-    """Load and strictly validate an ``image-eval.v1`` manifest."""
+def load_image_eval_manifest(path: str | Path, *, require_files: bool = True) -> ImageEvalManifest:
+    """Load and strictly validate an ``image-eval.v1`` manifest.
+
+    ``require_files=False`` validates the manifest and query structure
+    without touching the sample corpus, so checked-in case files can still
+    be verified in CI where ``examples/data/`` is git-ignored.
+    """
     manifest_path = Path(path)
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -140,11 +145,13 @@ def load_image_eval_manifest(path: str | Path) -> ImageEvalManifest:
                 f"{context} ({category_id!r}): exactly three unique document files are required, "
                 f"got {len(document_files)}."
             )
-        for document_file in document_files:
-            if not (corpus_root / document_file).is_file():
-                raise ValueError(
-                    f"{context} ({category_id!r}): corpus file not found: {corpus_root / document_file}"
-                )
+        if require_files:
+            for document_file in document_files:
+                if not (corpus_root / document_file).is_file():
+                    raise ValueError(
+                        f"{context} ({category_id!r}): corpus file not found: "
+                        f"{corpus_root / document_file}"
+                    )
 
         raw_text_queries = raw_category.get("text_queries")
         if not isinstance(raw_text_queries, list):
@@ -195,7 +202,7 @@ def load_image_eval_manifest(path: str | Path) -> ImageEvalManifest:
                 f"{context} ({query_id!r}): unknown relevant categories: {', '.join(unknown)}."
             )
         image = _require_str(raw_query, "image", context=context)
-        if not (corpus_root / image).is_file():
+        if require_files and not (corpus_root / image).is_file():
             raise ValueError(
                 f"{context} ({query_id!r}): image file not found: {corpus_root / image}"
             )
@@ -239,7 +246,10 @@ def _document_ids(document_files: tuple[str, ...]) -> dict[str, int]:
 
 
 def build_image_eval_cases(
-    manifest_path: str | Path, *, case_dir: str | Path | None = None
+    manifest_path: str | Path,
+    *,
+    case_dir: str | Path | None = None,
+    require_files: bool = True,
 ) -> dict[str, object]:
     """Build the v2 qrels-only case payload from an image-eval manifest.
 
@@ -247,7 +257,7 @@ def build_image_eval_cases(
     ``image_path`` values are computed against ``case_dir`` (the manifest
     directory by default) so the generated case file is cwd-independent.
     """
-    manifest = load_image_eval_manifest(manifest_path)
+    manifest = load_image_eval_manifest(manifest_path, require_files=require_files)
     output_dir = Path(case_dir) if case_dir is not None else Path(manifest_path).parent
 
     groups: dict[str, list[dict[str, str]]] = {group: [] for group in GROUP_ORDER}
@@ -295,9 +305,9 @@ def write_image_eval_cases(manifest_path: str | Path, output_path: str | Path) -
     return cases
 
 
-def image_eval_corpus_files(manifest_path: str | Path) -> list[Path]:
+def image_eval_corpus_files(manifest_path: str | Path, *, require_files: bool = True) -> list[Path]:
     """Return the deterministic corpus file list declared by the manifest."""
-    manifest = load_image_eval_manifest(manifest_path)
+    manifest = load_image_eval_manifest(manifest_path, require_files=require_files)
     return [
         manifest.corpus_root / document_file
         for category in manifest.categories

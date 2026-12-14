@@ -112,13 +112,26 @@ def test_manifest_rejects_duplicate_query_ids_across_sections(tmp_path):
 
 def test_checked_in_image_case_file_matches_manifest():
     repo = Path(__file__).resolve().parents[2]
-    generated = build_image_eval_cases(repo / "examples" / "image_eval_manifest_v1.json")
+    manifest_path = repo / "examples" / "image_eval_manifest_v1.json"
+    # The sample images live under examples/data/ which is git-ignored, so CI
+    # validates the manifest/case-file relationship without requiring them.
+    generated = build_image_eval_cases(manifest_path, require_files=False)
     checked_in = json.loads(
         (repo / "examples" / "eval_cases_images_v2.json").read_text(encoding="utf-8")
     )
 
     assert generated == checked_in
-    assert len(image_eval_corpus_files(repo / "examples" / "image_eval_manifest_v1.json")) == 48
+    assert len(image_eval_corpus_files(manifest_path, require_files=False)) == 48
+
+
+def test_manifest_requires_corpus_files_by_default(tmp_path):
+    manifest_path = _write_manifest(tmp_path)
+    (tmp_path / "images" / "Cat 01_a.jpg").unlink()
+
+    with pytest.raises(ValueError, match="corpus file not found"):
+        load_image_eval_manifest(manifest_path)
+
+    assert build_image_eval_cases(manifest_path, require_files=False)["version"] == "v2"
 
 
 def test_write_image_eval_cases_round_trips(tmp_path):

@@ -126,6 +126,7 @@ def _fake_wav(tmp_path: Path) -> Path:
 
 def test_parse_audio_friendly_error_without_asr_extra(tmp_path, monkeypatch):
     from mm_asset_rag.ingest.assets import IngestAsset
+    from mm_asset_rag.parsers import audio_parser
 
     wav = _fake_wav(tmp_path)
     asset = IngestAsset(
@@ -134,6 +135,13 @@ def test_parse_audio_friendly_error_without_asr_extra(tmp_path, monkeypatch):
         source_type="audio",
         relative_path=wav.name,
         asset_dir=tmp_path,
+    )
+    # CI runners have no ffmpeg; stub the normalisation stage so this test
+    # exercises the missing-[asr]-extra error regardless of PATH.
+    monkeypatch.setattr(
+        audio_parser,
+        "normalize_to_wav",
+        lambda _source, out_path: out_path.write_bytes(b""),
     )
     monkeypatch.setitem(__import__("sys").modules, "funasr", None)
     with pytest.raises(RuntimeError, match=r"\[asr\]"):
