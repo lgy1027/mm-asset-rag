@@ -184,26 +184,67 @@ def merge_hits(
     return sorted_hits[:top_k]
 
 
+def filter_low_rerank_hits(hits: list[SearchHit]) -> list[SearchHit]:
+    """Drop text hits whose raw cross-encoder score is below the floor.
+
+    The reranker's blended score is min-max normalised *across the candidate
+    pool*, so an all-irrelevant pool still yields a top hit around 1.0. The
+    raw provider score in ``metadata["rerank_score"]`` is calibrated (0..1 for
+    the HTTP rerank APIs), so an absolute floor is what lets an off-topic
+    query return zero results instead of its least-bad candidate.
+
+    Image hits are exempt: for them ``rerank_score`` holds the raw CLIP cosine
+    (the text cross-encoder never scores images), and hits without a
+    ``rerank_score`` — e.g. the reranker-failure fallback — are kept as-is.
+    """
+    threshold = get_settings().retrieval_min_rerank_score
+    if threshold <= 0.0:
+        return hits
+    kept: list[SearchHit] = []
+    for hit in hits:
+        if hit.source_type == "image":
+            kept.append(hit)
+            continue
+        score = hit.metadata.get("rerank_score")
+        if (
+            isinstance(score, (int, float))
+            and not isinstance(score, bool)
+            and float(score) < threshold
+        ):
+            continue
+        kept.append(hit)
+    return kept
+
+
 def filter_low_evidence_hits(query: str, hits: list[SearchHit]) -> list[SearchHit]:
     """Suppress results that cannot support enough of the query terms.
 
     Only long evidence is gated: on short segments (audio windows, slide
     bullets) lexical overlap is too sparse to be a reliable relevance
     signal, and the filter would reject correct hits that merely paraphrase
-    the query.
+    the query. Zero overlap is different from sparse overlap though — when
+    not one query term occurs in the hit, keeping it only surfaces off-topic
+    documents (a 164-char Docker chunk for a Wi-Fi query), so short
+    evidence is exempt only while it shares at least one term.
     """
     if not _terms(query):
         return hits
     settings = get_settings()
     threshold = settings.retrieval_min_lexical_coverage
+    # 0.0 means "gate off": keep the historical pass-through, including the
+    # short-evidence exemption below.
+    if threshold <= 0.0:
+        return hits
     cap = settings.retrieval_lexical_coverage_max_terms
     min_chars = settings.retrieval_min_evidence_chars
     kept: list[SearchHit] = []
     for hit in hits:
+        coverage = lexical_coverage(query, [hit], max_terms=cap)
         if len(_searchable_text(hit)) < min_chars:
-            kept.append(hit)
+            if coverage > 0.0:
+                kept.append(hit)
             continue
-        if lexical_coverage(query, [hit], max_terms=cap) >= threshold:
+        if coverage >= threshold:
             kept.append(hit)
     return kept
 
@@ -289,4 +330,5 @@ def hybrid_search(
     if reranker is not None:
         return_k = settings.reranker_top_k if settings.reranker_top_k is not None else top_k
         merged = reranker.rerank(query, merged, top_k=return_k)
+        merged = filter_low_rerank_hits(merged)
     return filter_low_evidence_hits(query, merged)

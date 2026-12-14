@@ -171,6 +171,7 @@ CLI, answer, and evaluation code do not depend on Qdrant helper functions.
 | `HYBRID_INTENT_WEIGHTS_ENTITY_LOOKUP` | unset | Override the `ENTITY_LOOKUP` intent triple |
 | `HYBRID_INTENT_WEIGHTS_CHINESE` | unset | Override the `CHINESE` intent triple |
 | `MIN_SCORE` | `0.0` | Soft low-end guard on the final RRF-fused score (0.0 disables; ~0.001 trims tiny-tail noise) |
+| `RETRIEVAL_MIN_RERANK_SCORE` | `0.002` | Absolute floor on the raw cross-encoder score (`metadata["rerank_score"]`, 0–1 for the HTTP rerank APIs). The blended score is min-max normalised per candidate pool, so without this floor an all-irrelevant pool still returns its top hit. `0.0` disables; image hits and hits without a rerank score are not gated |
 | `RRF_WEIGHT_DENSE` | `1.0` | Per-channel RRF bias for the dense prefetch |
 | `RRF_WEIGHT_BM25` | `1.0` | Per-channel RRF bias for the BM25-en prefetch |
 | `RRF_WEIGHT_BM25_ZH` | `1.0` | Per-channel RRF bias for the BM25-zh prefetch (raise to ~1.5 for Chinese-only recall) |
@@ -232,7 +233,27 @@ and the query is embedded twice (once for the coarse stage, once for the fine
 stage); the win is the memory ceiling, not speed. Rebuild the file index with
 `TWO_LEVEL_INDEX=true mmrag reindex` after changing the text index — it is
 derived data and is read from the existing chunk vectors, so a rebuild makes
-no embedding calls.
+no embedding calls. These table rows were measured on the example case file,
+whose qrels include documents from `eval-docs100-fast`; `mmrag eval` now
+prints a warning listing such unreachable positives instead of scoring them
+as silent misses.
+
+`RETRIEVAL_MIN_RERANK_SCORE` exists because the reranker's blended score is
+min-max normalised across the candidate pool: even an all-irrelevant pool
+produces a top hit near 1.0, so off-topic queries always returned their
+least-bad candidate. The raw provider score (`metadata["rerank_score"]`,
+0–1 for bge-reranker-v2-m3) is calibrated instead. Measured on docs100
+(20 reachable positives, 5 negatives): the best hit of every negative tops
+out at raw score ≤ 0.0019 while the lowest judged-correct hit scores 0.0030
+(audio65's lowest is 0.104, video4's 0.950). With the `0.002` floor, negative
+queries return empty in 5/5 cases (was 1/5), while docs100 keeps hit_rate
+1.000, recall@1 0.950 and MRR 1.000; audio65 is 65/65 (recall@1 1.000) and
+video4 4/4. Hits below the floor are dropped per hit, so positive result
+pages also lose their low-score tail; in a rewrite-off run (deterministic)
+docs100's 22 judged qrels are all kept (20/20 rank 1), audio65 is 65/65
+(recall@1 1.000) and video4 is 4/4. Image hits are exempt (their
+`rerank_score` is the CLIP cosine) and hits without a score are kept, so
+reranker-failure fallback is unaffected.
 
 `IMAGE_MIN_LEXICAL_COVERAGE` exists because CLIP cosine is always positive:
 negative queries still filled every image result page in eval. The gate
